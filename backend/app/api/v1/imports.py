@@ -163,3 +163,7 @@ def get_import_details(batch_id):
             "created_at": batch.created_at.isoformat()
         }
     })
+
+# Phase 7: read-only raw spreadsheet inspection; original preview remains unchanged.
+from .import_columns import inspect_import_columns
+imports_bp.add_url_rule("/columns", endpoint="inspect_import_columns", view_func=inspect_import_columns, methods=["POST"])

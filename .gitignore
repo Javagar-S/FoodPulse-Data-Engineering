@@ -7,6 +7,7 @@
 .env
 .env.*
 !.env.example
+!.env.template
 .envrc
 
 .aws/
@@ -34,6 +35,7 @@ __pycache__/
 .mypy_cache/
 .ruff_cache/
 .coverage
+.coverage.*
 htmlcov/
 build/
 dist/
@@ -41,9 +43,10 @@ dist/
 # Testing and Type Checking
 .tox/
 .nox/
+.hypothesis/
 
 # Project Backups and Temporary Files
-/backups/
+backups/
 *.bak
 *.backup
 *.bkp
@@ -60,6 +63,13 @@ dist/
 *.inventory-backup
 *.menu-backup
 *.sales-backup
+
+# Installation Archives
+*.zip
+*.7z
+*.rar
+*.tar
+*.tar.gz
 
 # Apache Airflow
 logs/
@@ -81,6 +91,7 @@ simple_auth_manager_passwords.json.generated
 *.sqlite3
 *.db
 *.dump
+*.sql.gz
 
 postgres_data/
 pgdata/
@@ -96,6 +107,7 @@ node_modules/
 dist/
 .vite/
 coverage/
+*.tsbuildinfo
 
 npm-debug.log*
 yarn-debug.log*
@@ -114,9 +126,9 @@ Desktop.ini
 # Microsoft Office Temporary Files
 ~$*
 
-# Optional Document Exclusions
-# *.txt
-# *.docx
+# Generated Project Inspection Reports
+PROJECT_STRUCTURE.txt
+FoodPulse_Project_Structure.txt
 
 # ============================================================
 # END OF FOODPULSE .GITIGNORE

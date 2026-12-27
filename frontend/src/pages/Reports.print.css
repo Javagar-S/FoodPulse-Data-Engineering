@@ -1,0 +1,14 @@
+@media print {
+  @page { size: A4 landscape; margin: 12mm; }
+  body { background: white !important; color: black !important; }
+  #root:has(#printable-report) aside,
+  #root:has(#printable-report) header,
+  #root:has(#printable-report) .print\:hidden { display: none !important; }
+  #root:has(#printable-report) main { padding: 0 !important; }
+  #printable-report { width: 100%; }
+  #printable-report .overflow-x-auto { overflow: visible !important; }
+  #printable-report table { font-size: 10px; white-space: normal; }
+  #printable-report th, #printable-report td { padding: 5px; overflow-wrap: anywhere; }
+  #printable-report thead { display: table-header-group; }
+  #printable-report tr { break-inside: avoid; }
+}

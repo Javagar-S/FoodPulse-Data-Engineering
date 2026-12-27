@@ -17,3 +17,4 @@ from .order import Order
 from .order_item import OrderItem
 from .user import User
 from .import_batch import ImportBatch
+from .activity_log import ActivityLog

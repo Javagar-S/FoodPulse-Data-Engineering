@@ -10,6 +10,7 @@ from flask_jwt_extended import jwt_required
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.services.auth_service import get_current_user
+from app.services.executive_service import get_dashboard
 from app.services import warehouse_analytics_service as service
 from app.services import analytics_service as service
 from app.services import warehouse_analytics_service as service
@@ -67,6 +68,9 @@ def handle_database_error(error):
 @analytics_bp.before_request
 @jwt_required()
 def authorize():
+
+    if request.method == "OPTIONS":
+        return None
 
     user = get_current_user()
 
@@ -194,3 +198,28 @@ def freshness():
         service.get_freshness()
     )
 
+
+@analytics_bp.get("/dashboard")
+def executive_dashboard():
+
+    user = get_current_user()
+
+    try:
+        result = get_dashboard(
+            user.restaurant_id,
+            request.args
+        )
+
+    except ValueError as error:
+        return jsonify({
+            "status": "error",
+            "error": str(error)
+        }), 400
+
+    if result is None:
+        return jsonify({
+            "status": "error",
+            "error": "No successful warehouse snapshot"
+        }), 503
+
+    return jsonify(result)
