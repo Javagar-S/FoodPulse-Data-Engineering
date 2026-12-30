@@ -102,13 +102,12 @@ export default function Dashboard() {
   const isCurrentRequest =
     requestResult.key === requestKey
 
-  const data =
-    !invalidDateRange && isCurrentRequest
-      ? requestResult.data
-      : null
-
-  const loading =
-    !invalidDateRange && !isCurrentRequest
+  // Keep the last successful snapshot mounted while filters change.
+  const data = requestResult.data
+  const appliedFilters = requestResult.appliedFilters ?? filters
+  const pending = !invalidDateRange && !isCurrentRequest
+  const loading = pending && !data
+  const refreshing = pending && Boolean(data)
 
   const error = invalidDateRange
     ? 'Select a valid custom date range.'
@@ -128,13 +127,17 @@ export default function Dashboard() {
       .then((result) => {
         if (controller.signal.aborted) return
 
-        if (!result?.summary) {
+        if (!result?.summary || !result?.previous || !result?.period ||
+            !['trends', 'channels', 'dishes', 'insights'].every(
+              key => Array.isArray(result[key])
+            )) {
           throw new Error('Invalid dashboard response')
         }
 
         setRequestResult({
           key: requestKey,
           data: result,
+          appliedFilters: { ...filters },
           error: '',
         })
 
@@ -146,14 +149,14 @@ export default function Dashboard() {
       .catch((err) => {
         if (controller.signal.aborted) return
 
-        setRequestResult({
+        setRequestResult(old => ({
+          ...old,
           key: requestKey,
-          data: null,
           error:
             err.response?.data?.error ||
             err.message ||
             'Unable to retrieve dashboard analytics.',
-        })
+        }))
       })
 
     return () => controller.abort()
@@ -165,6 +168,7 @@ export default function Dashboard() {
   }
 
   const selectChannel = (id) => {
+    if (id == null || id === '') return
     updateFilters((old) => ({
       ...old,
       channel_id:
@@ -273,6 +277,15 @@ export default function Dashboard() {
     },
   ] : []
 
+  const displayedChannel = appliedFilters.channel_id
+    ? options.channels?.find(channel => String(channel.id ?? channel.channel_id) === String(appliedFilters.channel_id))?.name
+      ?? data?.channels?.find(channel => String(channel.channel_id) === String(appliedFilters.channel_id))?.channel_name
+      ?? `Channel #${appliedFilters.channel_id}`
+    : 'All channels'
+  const displayedCategory = appliedFilters.category
+    ? String(appliedFilters.category)
+    : 'All categories'
+
   const channelSales = (data?.channels || [])
     .filter((row) => row.net_sales > 0)
 
@@ -298,16 +311,17 @@ export default function Dashboard() {
         </div>
 
         <button
+          type="button"
           onClick={() => {
             setDetail(null)
             setRefresh((v) => v + 1)
           }}
-          disabled={loading}
+          disabled={pending}
           className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-4 py-2.5 text-sm"
         >
           <RefreshCw
             size={16}
-            className={loading ? 'animate-spin' : ''}
+            className={pending ? 'animate-spin' : ''}
           />
           Refresh view
         </button>
@@ -334,16 +348,27 @@ export default function Dashboard() {
         </div>
       )}
 
+      {data && (
+        <div className="flex min-h-10 flex-wrap items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs" role="status" aria-live="polite">
+          {refreshing ? <><LoaderCircle size={16} className="animate-spin text-teal-600" /> Updating analytics… Showing previous results until the new data arrives.</>
+            : error ? 'Showing last successful results. Requested filters have not been applied.'
+            : 'Analytics up to date with the displayed warehouse snapshot.'}
+          {filters.channel_id && (
+            <button type="button" className="ml-auto rounded border px-2 py-1 text-brand-700" onClick={() => updateFilters(old => ({ ...old, channel_id: '' }))}>Clear channel filter</button>
+          )}
+        </div>
+      )}
+
       {error && !loading && (
         <div className="rounded-xl border border-red-200 bg-red-50 p-5 text-red-700">
           <p className="font-semibold">
-            Analytics unavailable
+            {data ? 'Unable to update analytics' : 'Analytics unavailable'}
           </p>
           <p className="mt-2 text-sm">{error}</p>
         </div>
       )}
 
-      {data && !loading && !error && (
+      {data && (
         <>
 
           {/* DATA FRESHNESS */}
@@ -354,22 +379,22 @@ export default function Dashboard() {
               Reporting period: {data.period.start_date}
               {' to '}
               {data.period.end_date}
+              {' · '}{displayedChannel}{' · '}{displayedCategory}
+              {' · '}{appliedFilters.group || 'daily'}
             </span>
 
             <span>
               Warehouse snapshot:{' '}
-              {new Date(
-                data.freshness.source_snapshot_at
-              ).toLocaleString('en-IN', {
-                timeZone: 'Asia/Kolkata',
-              })} IST
+              {data.freshness?.source_snapshot_at && !Number.isNaN(new Date(data.freshness.source_snapshot_at).getTime())
+                ? new Date(data.freshness.source_snapshot_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }) + ' IST'
+                : 'Not reported'}
             </span>
 
           </div>
 
-          {summary.total_orders === 0 && (
+          {Number(summary.total_orders) === 0 && (
             <div className="rounded-lg bg-amber-50 p-4 text-sm text-amber-800">
-              No completed sales match the selected filters.
+              No completed sales match the displayed filters.
             </div>
           )}
 
@@ -470,7 +495,7 @@ export default function Dashboard() {
                         dataKey="bucket"
                         tick={{ fontSize: 11 }}
                         tickFormatter={(value) =>
-                          filters.group === 'hourly'
+                          appliedFilters.group === 'hourly'
                             ? value.slice(11, 16)
                             : value.slice(0, 10)
                         }
@@ -501,6 +526,7 @@ export default function Dashboard() {
                             ]
                       ).map(([key, name, color]) => (
                         <Area
+                          isAnimationActive={false}
                           key={key}
                           type="monotone"
                           dataKey={key}
@@ -560,13 +586,14 @@ export default function Dashboard() {
                   >
                     <PieChart>
                       <Pie
+                        isAnimationActive={false}
                         data={channelSales}
                         dataKey="net_sales"
                         nameKey="channel_name"
                         innerRadius="55%"
                         outerRadius="80%"
                         onClick={(entry) =>
-                          selectChannel(entry.channel_id)
+                          selectChannel(entry?.payload?.channel_id ?? entry?.channel_id)
                         }
                         style={{ cursor: 'pointer' }}
                       >
@@ -575,9 +602,9 @@ export default function Dashboard() {
                             key={entry.channel_id}
                             fill={COLORS[index % COLORS.length]}
                             opacity={
-                              !filters.channel_id ||
+                              !appliedFilters.channel_id ||
                               String(entry.channel_id) ===
-                                String(filters.channel_id)
+                                String(appliedFilters.channel_id)
                                 ? 1
                                 : 0.3
                             }
@@ -598,6 +625,7 @@ export default function Dashboard() {
 
                 {data.channels.map((channel) => (
                   <button
+                    type="button"
                     key={channel.channel_id}
                     onClick={() =>
                       selectChannel(channel.channel_id)
@@ -652,23 +680,25 @@ export default function Dashboard() {
                     <Legend />
 
                     <Bar
+                      isAnimationActive={false}
                       dataKey="net_sales"
                       name="Revenue"
                       fill="#94a3b8"
                       radius={[4, 4, 0, 0]}
                       onClick={(entry) =>
-                        selectChannel(entry.channel_id)
+                        selectChannel(entry?.payload?.channel_id ?? entry?.channel_id)
                       }
                       cursor="pointer"
                     />
 
                     <Bar
+                      isAnimationActive={false}
                       dataKey="contribution_profit"
                       name="Contribution profit"
                       fill="#0d9488"
                       radius={[4, 4, 0, 0]}
                       onClick={(entry) =>
-                        selectChannel(entry.channel_id)
+                        selectChannel(entry?.payload?.channel_id ?? entry?.channel_id)
                       }
                       cursor="pointer"
                     />
@@ -693,6 +723,7 @@ export default function Dashboard() {
 
                 {costs.map((cost, index) => (
                   <button
+                    type="button"
                     key={cost.name}
                     className="block w-full text-left"
                     onClick={() =>
@@ -821,6 +852,7 @@ export default function Dashboard() {
                     >
                       <td className="p-3 font-medium">
                         <button
+                          type="button"
                           onClick={() => openDish(dish)}
                           className="text-brand-700 hover:underline"
                         >
@@ -934,7 +966,7 @@ export default function Dashboard() {
           {[
             { title: 'New Sale', icon: Plus, link: '/sales?action=new' },
             { title: 'Inventory', icon: Package, link: '/inventory' },
-            { title: 'Record wastage', icon: Trash2, link: '/inventory?action=wastage' },
+            { title: 'Record wastage', icon: Trash2, link: '/wastage?action=wastage' },
             { title: 'Import data', icon: FileUp, link: '/imports' },
           ].map((action) => {
             const Icon = action.icon
@@ -963,6 +995,7 @@ export default function Dashboard() {
         <div className="fixed inset-0 z-50">
 
           <button
+            type="button"
             aria-label="Close details"
             onClick={() => setDetail(null)}
             className="absolute inset-0 bg-black/40"
@@ -981,6 +1014,7 @@ export default function Dashboard() {
               </h2>
 
               <button
+                type="button"
                 aria-label="Close"
                 onClick={() => setDetail(null)}
               >

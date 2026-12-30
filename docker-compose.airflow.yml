@@ -1,3 +1,4 @@
+
 services:
   airflow:
     build:
@@ -39,8 +40,11 @@ services:
     volumes:
       - ./data_engineering:/opt/foodpulse/data_engineering
 
-      # AWS credentials
+      # AWS configuration - read-only
       - "${USERPROFILE}/.aws:/home/airflow/.aws:ro"
+
+      # AWS SSO token cache - read and write
+      - "${USERPROFILE}/.aws/sso/cache:/home/airflow/.aws/sso/cache:rw"
 
       # Airflow persistent storage
       - airflow_data:/opt/airflow

@@ -1,3 +1,4 @@
+import { LoginExtras } from './Account'
 import { useState } from 'react'
 import { Navigate, useNavigate } from 'react-router-dom'
 
@@ -272,6 +273,7 @@ export default function Login() {
             </button>
 
           </form>
+          <LoginExtras />
 
           <p className="mt-8 text-center text-sm text-slate-400">
             FoodPulse Restaurant Analytics Platform

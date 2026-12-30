@@ -37,9 +37,7 @@ def foodpulse_etl_pipeline():
     @task
     def extract_to_bronze():
 
-        from data_engineering.scripts.export_postgres import (
-            export_postgres
-        )
+        from data_engineering.scripts.change_tracking import run_extract as export_postgres
 
         manifest = export_postgres()
 
@@ -80,12 +78,8 @@ def foodpulse_etl_pipeline():
 
             print(f"Bronze verified: {name}")
 
-        if len(prefixes) != 1:
-            raise ValueError("Files belong to different snapshots")
-
-        expected_manifest_key = (
-            f"{next(iter(prefixes))}/manifest.json"
-        )
+        from data_engineering.scripts.change_tracking import verified_manifest_path
+        expected_manifest_key = verified_manifest_path(manifest, client)
 
         manifest_key = manifest.get(
             "manifest_key",
@@ -242,4 +236,20 @@ def foodpulse_etl_pipeline():
     )
 
 
-foodpulse_etl_pipeline()
+_fp_pipeline = foodpulse_etl_pipeline()
+
+
+# FoodPulse table tracking. Only acknowledge a snapshot after all original tasks succeed.
+from airflow.sdk import task as _fp_task
+
+with _fp_pipeline:
+    @_fp_task(task_id="save_source_checkpoint", trigger_rule="all_success")
+    def _fp_save_source_checkpoint(manifest):
+        from data_engineering.scripts.change_tracking import finish
+        finish(manifest)
+
+    _fp_input = _fp_pipeline.get_task("extract_to_bronze").output
+    _fp_original_tasks = list(_fp_pipeline.tasks)
+    _fp_final = _fp_save_source_checkpoint(_fp_input)
+    for _fp_upstream in _fp_original_tasks:
+        _fp_upstream >> _fp_final

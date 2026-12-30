@@ -395,6 +395,7 @@ def process_import(
         return result
 
     imported = 0
+    tracked_ids = []
 
     try:
 
@@ -432,6 +433,7 @@ def process_import(
                     db.session.flush()
 
                 imported += 1
+                tracked_ids.append(order.id)
 
             except IntegrityError:
 
@@ -486,6 +488,8 @@ def process_import(
 
         db.session.add(batch)
         db.session.flush()
+        from app.api.v1.import_revert import track_import
+        track_import(batch, tracked_ids)
 
         result.update({
             "batch_id": batch.id,

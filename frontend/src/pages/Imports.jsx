@@ -1,3 +1,4 @@
+import RevertImport from '../components/imports/RevertImport'
 
 import { useEffect, useRef, useState } from 'react'
 
@@ -26,7 +27,7 @@ import { exportCsv } from '../utils/exportCsv'
 import { normalizeChannels, normalizeHistory, normalizeBatch, countTotal } from '../utils/importMapping'
 
 import ImportWizard
-  from '../components/imports/ImportWizard'
+  from '../components/imports/SmartImportWizard'
 
 import Drawer from '../components/common/Drawer'
 
@@ -450,6 +451,7 @@ export default function Imports() {
                             <Eye size={17} />
                             Details
                           </button>
+                          <RevertImport batch={batch} refresh={() => setRefresh(n => n+1)} />
 
                         </td>
 

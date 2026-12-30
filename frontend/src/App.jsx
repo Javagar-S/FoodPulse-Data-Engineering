@@ -1,3 +1,4 @@
+import { Recovery, useAccountSession } from './pages/Account'
 import { Navigate, Route, Routes } from 'react-router-dom'
 
 import { useAuth } from './hooks/useAuth'
@@ -29,9 +30,13 @@ function OwnerRoute({ children }) {
 }
 
 export default function App() {
+  useAccountSession()
+
 
   return (
     <Routes>
+      <Route path="/forgot-password" element={<Recovery key="forgot" />} />
+      <Route path="/reset-password" element={<Recovery key="reset" />} />
 
       <Route path="/login" element={<Login />} />
 

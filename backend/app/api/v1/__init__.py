@@ -46,3 +46,19 @@ api_v1_bp.register_blueprint(settings_bp)
 from .settings import guard_pipeline_access
 
 api_v1_bp.before_request(guard_pipeline_access)
+
+
+from .team import team, guard_sessions
+api_v1_bp.before_request(guard_sessions)
+api_v1_bp.add_url_rule('/settings/users', 'team_list', team, methods=['GET', 'POST'])
+api_v1_bp.add_url_rule('/settings/users/<int:member_id>', 'team_edit', team, methods=['PATCH'])
+
+from .account import account
+api_v1_bp.register_blueprint(account)
+
+
+from .prepare_import import prepare_import
+api_v1_bp.add_url_rule('/imports/prepare', 'prepare_sales_file', prepare_import, methods=['POST'])
+
+from .import_revert import reverts
+api_v1_bp.register_blueprint(reverts)

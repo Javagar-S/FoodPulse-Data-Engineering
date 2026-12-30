@@ -1,3 +1,5 @@
+import { AccountSecurity } from './Account'
+import Team from './Team'
 import { useEffect, useState } from 'react'
 
 import { adminApi } from '../api/admin'
@@ -6,6 +8,7 @@ import { PageHeader, LoadState } from '../components/common/AdminUI'
 import { panel, control, primary } from '../utils/adminUI'
 
 const permissions = [
+  ['Manage website access', true, false],
   ['View business analytics', true, true],
   ['Manage sales', true, true],
   ['Manage menu and recipes', true, true],
@@ -213,13 +216,15 @@ export default function Settings() {
                 </div>
 
                 <p className="mt-5 text-xs text-slate-500">
-                  Account creation, password changes and role
-                  changes are not available in this interface.
+                  Your own account details are read-only here.
                 </p>
 
               </section>
 
             </div>
+
+            <AccountSecurity />
+            {owner && <Team />}
 
             <section className={panel}>
 

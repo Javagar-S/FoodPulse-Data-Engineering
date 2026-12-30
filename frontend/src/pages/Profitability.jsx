@@ -89,9 +89,20 @@ export default function Profitability() {
   const invalidDateRange = dateError(filters, todayInIndia())
   const requestKey = JSON.stringify({ filters, refresh })
   const current = result?.key === requestKey
-  const loading = !invalidDateRange && !current
-  const error = invalidDateRange || (current ? result.error : '')
-  const data = !error && current ? result.data : null
+  // Keep the last successful response mounted during subsequent requests.
+  const data = result?.data ?? null
+  const appliedFilters = result?.appliedFilters ?? filters
+  const pending = !invalidDateRange && !current
+  const loading = pending && !data
+  const refreshing = pending && Boolean(data)
+  const error = invalidDateRange || (current ? result?.error : '')
+  const showingPrevious = Boolean(data) && (pending || Boolean(error))
+  const appliedChannel = data?.channels.find(channel =>
+    String(channel.channel_id) === String(appliedFilters.channel_id)
+  )
+  const appliedChannelLabel = appliedFilters.channel_id
+    ? appliedChannel?.channel_name || `Channel #${appliedFilters.channel_id}`
+    : 'All channels' 
 
   useEffect(() => {
     if (invalidDateRange) return
@@ -100,7 +111,8 @@ export default function Profitability() {
       .then(raw => {
         if (controller.signal.aborted) return
         const response = validateResponse(raw)
-        setResult({ key: requestKey, data: response, error: '' })
+        setResult({ key: requestKey, data: response, appliedFilters: { ...filters }, error: '' })
+        setDetail(null)
         setOptions({
           channels: Array.isArray(response.filters?.channels) ? response.filters.channels : [],
           categories: Array.isArray(response.filters?.categories) ? response.filters.categories : [],
@@ -108,7 +120,11 @@ export default function Profitability() {
       })
       .catch(err => {
         if (!controller.signal.aborted) {
-          setResult({ key: requestKey, data: null, error: err.response?.data?.error || err.response?.data?.msg || err.message || 'Unable to load profitability analytics.' })
+          setResult(old => ({
+            ...old,
+            key: requestKey,
+            error: err.response?.data?.error || err.response?.data?.msg || err.message || 'Unable to load profitability analytics.',
+          }))
         }
       })
     return () => controller.abort()
@@ -167,13 +183,26 @@ export default function Profitability() {
     <div className="space-y-6">
       <header className="flex flex-wrap items-center justify-between gap-4">
         <div><h1 className="text-3xl font-bold">Profitability analysis</h1><p className="mt-2 text-sm text-slate-500">Understand costs, margins and profit opportunities.</p></div>
-        <button type="button" disabled={loading} onClick={() => { setDetail(null); setRefresh(v => v + 1) }}
-          className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-4 py-3 text-sm disabled:opacity-50"><RefreshCw size={17} /> Refresh</button>
+        <button type="button" disabled={pending || Boolean(invalidDateRange)} onClick={() => { setDetail(null); setRefresh(v => v + 1) }}
+          className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-4 py-3 text-sm disabled:opacity-50"><RefreshCw size={17} className={pending ? 'animate-spin' : ''} /> {pending ? 'Updating…' : 'Refresh'}</button>
       </header>
       <DashboardFilters filters={filters} setFilters={setFilters} options={options} compare={compare} setCompare={setCompare} />
-      {loading ? <div role="status" className="flex justify-center gap-3 py-20 text-slate-500"><LoaderCircle className="animate-spin text-brand-600" /> Loading profitability data...</div>
-        : error ? <div role="alert" className="rounded-lg bg-red-50 p-4 text-red-700">{error}</div>
-        : data && <>
+      {/* A reserved status row avoids shifting charts during refreshes. */}
+      <div className="min-h-12 space-y-2" aria-live="polite">
+        {refreshing && <div role="status" className="flex items-center gap-2 text-sm text-teal-700">
+          <LoaderCircle size={16} className="animate-spin" /> Updating analytics… Showing previous results until the request completes.
+        </div>}
+        {error && <div role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700">
+          {error}{data ? ' Previous successful results are still displayed.' : ''}
+        </div>}
+        {data && <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
+          <span>Displayed channel: <strong>{appliedChannelLabel}</strong></span>
+          {showingPrevious && <span className="text-amber-700"> · Previous results</span>}
+          {filters.channel_id && <button type="button" className="ml-auto rounded border px-2 py-1 text-teal-700" onClick={() => setFilters(old => ({ ...old, channel_id: '' }))}>Clear channel filter</button>}
+        </div>}
+      </div>
+      {loading && <div role="status" className="flex justify-center gap-3 py-20 text-slate-500"><LoaderCircle className="animate-spin text-brand-600" /> Loading profitability data...</div>}
+      {data && <>
           <p className="text-xs text-slate-500">Reporting period: {data.period.start_date} to {data.period.end_date} · Warehouse snapshot: {snapshotLabel(data.freshness?.source_snapshot_at)}</p>
           {amount(summary.total_orders) === 0 && <p className="rounded-lg bg-amber-50 p-4 text-sm text-amber-800">No completed sales match these filters.</p>}
           <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
@@ -227,10 +256,10 @@ export default function Profitability() {
               <ResponsiveContainer width="100%" height="100%">
                 <AreaChart data={data.trends.map(row => ({ ...row, net_sales: finite(row.net_sales), contribution_profit: finite(row.contribution_profit) }))}>
                   <CartesianGrid strokeDasharray="3 3" vertical={false} />
-                  <XAxis dataKey="bucket" tick={{ fontSize: 11 }} tickFormatter={value => String(value).slice(filters.group === 'hourly' ? 5 : 0, filters.group === 'hourly' ? 16 : 10)} />
+                  <XAxis dataKey="bucket" tick={{ fontSize: 11 }} tickFormatter={value => String(value).slice(appliedFilters.group === 'hourly' ? 5 : 0, appliedFilters.group === 'hourly' ? 16 : 10)} />
                   <YAxis tick={{ fontSize: 11 }} /><Tooltip formatter={money} /><Legend /><ReferenceLine y={0} stroke="#64748b" />
-                  <Area dataKey="net_sales" name="Net sales" stroke="#2563eb" fill="#2563eb" fillOpacity={0.08} />
-                  <Area dataKey="contribution_profit" name="Contribution profit" stroke="#0d9488" fill="#0d9488" fillOpacity={0.15} />
+                  <Area isAnimationActive={false} dataKey="net_sales" name="Net sales" stroke="#2563eb" fill="#2563eb" fillOpacity={0.08} />
+                  <Area isAnimationActive={false} dataKey="contribution_profit" name="Contribution profit" stroke="#0d9488" fill="#0d9488" fillOpacity={0.15} />
                 </AreaChart>
               </ResponsiveContainer>
             </div>}
@@ -244,7 +273,7 @@ export default function Profitability() {
                   <BarChart data={channels.map(channel => ({ ...channel, contribution_margin: finite(channel.contribution_margin) }))}>
                     <CartesianGrid strokeDasharray="3 3" vertical={false} /><XAxis dataKey="channel_name" tick={{ fontSize: 12 }} />
                     <YAxis tickFormatter={value => value + '%'} /><Tooltip formatter={percent} /><ReferenceLine y={0} stroke="#64748b" />
-                    <Bar dataKey="contribution_margin" name="Contribution margin" cursor="pointer" onClick={entry => selectChannel(entry?.payload?.channel_id ?? entry?.channel_id)}>
+                    <Bar isAnimationActive={false} dataKey="contribution_margin" name="Contribution margin" cursor="pointer" onClick={entry => selectChannel(entry?.payload?.channel_id ?? entry?.channel_id)}>
                       {channels.map(channel => <Cell key={channel.channel_id} fill={amount(channel.contribution_margin) < 0 ? '#dc2626' : '#0d9488'} opacity={!filters.channel_id || String(channel.channel_id) === String(filters.channel_id) ? 1 : 0.3} />)}
                     </Bar>
                   </BarChart>
@@ -293,8 +322,9 @@ export default function Profitability() {
           <ProfitSimulator dishes={dishes} />
           <p className="text-xs leading-relaxed text-slate-500">Completed-order contribution includes recorded variable expenses. It excludes fixed expenses, separately recorded wastage and retained costs of cancelled or refunded orders. This is not a complete profit and loss statement.</p>
         </>}
-      <Drawer title={detail?.title || 'Financial details'} open={Boolean(detail) && !loading && !error} onClose={() => setDetail(null)}>
+      <Drawer title={detail?.title || 'Financial details'} open={Boolean(detail) && Boolean(data)} onClose={() => setDetail(null)}>
         {detail && <div className="space-y-5">
+          {showingPrevious && <p className="text-xs text-amber-700">These details are from the previous successful response.</p>}
           <DetailRows rows={detail.rows} />
           {detail.channelId != null && <button type="button" className="w-full rounded-lg bg-brand-600 p-3 text-white" onClick={() => selectChannel(detail.channelId)}>Toggle filter by this channel</button>}
           {detail.link && <Link to={detail.link} className="block rounded-lg border border-slate-200 p-3 text-center text-brand-700">{detail.linkLabel}</Link>}

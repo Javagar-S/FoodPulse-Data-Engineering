@@ -15,7 +15,10 @@ auth_bp = Blueprint(
 )
 
 
+from .account import track_login
+
 @auth_bp.route("/login", methods=["POST"])
+@track_login
 def login():
 
     data = request.get_json(silent=True)

@@ -34,7 +34,7 @@ def authenticate_user(email, password):
 def generate_token(user):
 
     return create_access_token(
-        identity=str(user.id)
+        identity=str(user.id), additional_claims={"session_tag": session_tag(user)}
     )
 
 
@@ -76,3 +76,13 @@ def role_required(*allowed_roles):
         return wrapper
 
     return decorator
+
+
+def session_tag(user):
+    import hmac
+    from flask import current_app
+    key = current_app.config.get("JWT_SECRET_KEY") or current_app.secret_key
+    if isinstance(key, str):
+        key = key.encode()
+    message = f"team-v1:{user.id}:{user.restaurant_id}:{user.role}:{user.password_hash}"
+    return hmac.digest(key, message.encode(), "sha256").hex()
