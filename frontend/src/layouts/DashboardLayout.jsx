@@ -6,6 +6,7 @@ import {
   Settings, LogOut, Menu as MenuIcon, X, Plus, ChevronDown, UserCircle,
   PanelLeftClose, PanelLeftOpen,
 } from 'lucide-react'
+import { adminApi } from '../api/admin'
 import { useAuth } from '../hooks/useAuth'
 
 const navigation = [
@@ -43,6 +44,16 @@ export default function DashboardLayout() {
   const { user, logout } = useAuth()
   const location = useLocation()
   const navigate = useNavigate()
+  const [restaurantName, setRestaurantName] = useState('')
+  useEffect(() => {
+    let active = true
+    let request = 0
+    const load = async () => { const id = ++request; try { const result = await adminApi.getSettings(); if (active && id === request) setRestaurantName(result.restaurant.name || '') } catch { /* keep last known name */ } }
+    setRestaurantName('')
+    if (user) load()
+    window.addEventListener('foodpulse:restaurant-updated', load)
+    return () => { active = false; window.removeEventListener('foodpulse:restaurant-updated', load) }
+  }, [user?.id, user?.restaurant_id])
   const [mobileOpen, setMobileOpen] = useState(false)
   const [quickOpen, setQuickOpen] = useState(false)
   const [collapsed, setCollapsed] = useState(() => {
@@ -155,7 +166,7 @@ export default function DashboardLayout() {
               {collapsed ? <PanelLeftOpen size={20} /> : <PanelLeftClose size={20} />}
             </button>
             <div className="min-w-0">
-              <p className="truncate text-xs text-slate-400">FoodPulse workspace</p>
+              <p className="truncate text-xs text-slate-400">{restaurantName || 'FoodPulse workspace'}</p>
               <p className="truncate font-semibold">{page?.[0] || 'Dashboard'}</p>
             </div>
           </div>

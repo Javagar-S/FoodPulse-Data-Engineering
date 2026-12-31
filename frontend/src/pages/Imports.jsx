@@ -1,3 +1,4 @@
+import AdaptiveTable from '../components/common/AdaptiveTable'
 import RevertImport from '../components/imports/RevertImport'
 
 import { useEffect, useRef, useState } from 'react'
@@ -40,6 +41,9 @@ export default function Imports() {
   const [refresh, setRefresh] = useState(0)
   const [source, setSource] = useState('')
   const [status, setStatus] = useState('')
+  const [query, setQuery] = useState('')
+  const [from, setFrom] = useState('')
+  const [to, setTo] = useState('')
   const [detail, setDetail] = useState(null)
   const [detailLoading, setDetailLoading] = useState(false)
   const [detailError, setDetailError] = useState('')
@@ -78,14 +82,22 @@ export default function Imports() {
     return () => { active = false }
   }, [refresh])
 
-  const filtered = history.filter(row =>
-    (!source || (row.source || 'Unknown') === source) &&
-    (!status || row.status === status)
-  )
-
+  const dateKey = value => {
+    const date = new Date(value)
+    if (!value || !Number.isFinite(date.getTime())) return ''
+    const parts = new Intl.DateTimeFormat('en-CA', {timeZone:'Asia/Kolkata',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(date)
+    return ['year','month','day'].map(k => parts.find(p => p.type === k).value).join('-')
+  }
+  const chartRows = history.filter(row => {
+    const date = dateKey(row.created_at)
+    return (!status || row.status === status) &&
+      String(row.filename ?? '').toLowerCase().includes(query.trim().toLowerCase()) &&
+      (!from || (date && date >= from)) && (!to || (date && date <= to))
+  })
+  const filtered = chartRows.filter(row => !source || (row.source || 'Unknown') === source)
+    .sort((a,b) => (Date.parse(b.created_at)||0)-(Date.parse(a.created_at)||0))
   const sum = key => countTotal(filtered, key)
 
-  const chartRows = history.filter(row => !status || row.status === status)
   const chartData = [...new Set(
     chartRows.map(row => row.source || 'Unknown')
   )].map(name => {
@@ -274,6 +286,10 @@ export default function Imports() {
                 ))}
               </select>
 
+              <input aria-label="Search filename" placeholder="Search filename..." value={query} onChange={e=>setQuery(e.target.value)} className="min-w-0 flex-1 rounded-lg border p-3 text-sm" />
+              <label className="text-xs text-slate-500">From<input type="date" value={from} max={to||undefined} onChange={e=>setFrom(e.target.value)} className="block rounded-lg border p-2 text-sm" /></label>
+              <label className="text-xs text-slate-500">To<input type="date" value={to} min={from||undefined} onChange={e=>setTo(e.target.value)} className="block rounded-lg border p-2 text-sm" /></label>
+              <button type="button" className="rounded-lg border px-3 text-sm" onClick={()=>{setSource('');setStatus('');setQuery('');setFrom('');setTo('')}}>Clear filters</button>
               <button
                 onClick={downloadHistory}
                 className="ml-auto flex items-center gap-2 rounded-lg border px-4 text-sm"
@@ -349,6 +365,7 @@ export default function Imports() {
                           name={label}
                           fill={color}
                           stackId="outcomes"
+                          isAnimationActive={false}
                           cursor="pointer"
                           onClick={entry => {
                             const name =
@@ -383,38 +400,14 @@ export default function Imports() {
                 Previous imports
               </h2>
 
-              <div className="mt-5 overflow-x-auto">
-
-                <table className="w-full whitespace-nowrap text-left text-sm">
-
-                  <thead className="bg-slate-50">
-                    <tr>
-                      {[
-                        'File',
-                        'Source',
-                        'Date',
-                        'Imported',
-                        'Duplicates',
-                        'Rejected',
-                        'Status',
-                        'Action',
-                      ].map(label => (
-                        <th key={label} className="p-3">
-                          {label}
-                        </th>
-                      ))}
-                    </tr>
-                  </thead>
-
-                  <tbody>
-
+              <AdaptiveTable preferenceKey="imports.history" defaultSize={10} headings={['File','Source','Date','Imported','Duplicates','Rejected','Status','Action']} required={['File','Source','Status','Action']} resetKey={JSON.stringify([source,status,query,from,to])}>
                     {filtered.map(batch => (
                       <tr
                         key={batch.id}
                         className="border-b hover:bg-slate-50"
                       >
 
-                        <td className="p-3 font-medium">
+                        <td className="p-3 font-medium whitespace-normal break-all max-w-[280px]">
                           {batch.filename}
                         </td>
 
@@ -458,18 +451,7 @@ export default function Imports() {
                       </tr>
                     ))}
 
-                  </tbody>
-
-                </table>
-
-                {!filtered.length && (
-                  <p className="py-10 text-center text-sm text-slate-500">
-                    No matching import records.
-                  </p>
-                )}
-
-              </div>
-
+              </AdaptiveTable>
             </section>
 
           </>

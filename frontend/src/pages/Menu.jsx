@@ -1,3 +1,5 @@
+import { formatQuantity } from '../utils/quantity'
+import { TablePager } from '../components/common/AdaptiveTable'
 import { useEffect, useState } from 'react'
 
 import {
@@ -25,6 +27,7 @@ import { analyticsApi } from '../api/analytics'
 
 import { money, percent, number } from '../utils/format'
 
+import AdaptiveTable from '../components/common/AdaptiveTable'
 import Drawer from '../components/common/Drawer'
 import MenuItemForm from '../components/menu/MenuItemForm'
 import RecipeEditor from '../components/menu/RecipeEditor'
@@ -33,7 +36,16 @@ import MenuMatrix from '../components/menu/MenuMatrix'
 import { classifyMenu } from '../utils/menuClassification'
 
 export default function Menu() {
-  const [tab, setTab] = useState('analytics')
+  const [recipeSize, setRecipeSize] = useState(() => {
+    try { const n = Number(localStorage.getItem('foodpulse.recipe.cards')); return [6,9,12,24].includes(n) ? n : 6 } catch { return 6 }
+  })
+  const [recipePage, setRecipePage] = useState(1)
+  useEffect(() => { try { localStorage.setItem('foodpulse.recipe.cards', String(recipeSize)) } catch { /* unavailable */ } }, [recipeSize])
+  const [tab, changeTab] = useState('analytics')
+  const [classification, setClassification] = useState('')
+  const [dishSearch, setDishSearch] = useState('')
+  const [rankingSize, setRankingSize] = useState(8)
+  const setTab = value => { changeTab(value); setSearch(''); setStatus(''); setDishSearch(''); setClassification('') }
 
   const [catalogResult, setCatalogResult] = useState(null)
   const [analyticsResult, setAnalyticsResult] = useState(null)
@@ -55,7 +67,7 @@ export default function Menu() {
   const analyticsKey = JSON.stringify([days, categoryName, refresh])
   const analyticsLoading = analyticsResult?.key !== analyticsKey
   const analyticsError = analyticsLoading ? '' : analyticsResult?.error
-  const performance = analyticsLoading ? [] : analyticsResult?.rows ?? []
+  const performance = analyticsResult?.rows ?? []
 
   useEffect(() => {
     let active = true
@@ -77,18 +89,19 @@ export default function Menu() {
     let active = true
     const controller = new AbortController()
     const filters = {
-      period: days === 7 ? 'week' : days === 30 ? 'month' : 'custom',
+      period: 'custom',
       group: 'daily',
       category: categoryName,
     }
-    if (days === 90) {
+    {
       const today = new Intl.DateTimeFormat('en-CA', {
         timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit',
-      }).format(new Date())
-      const start = new Date(`${today}T12:00:00Z`)
-      start.setUTCDate(start.getUTCDate() - 89)
+      }).formatToParts(new Date()).reduce((acc, part) => ({ ...acc, [part.type]: part.value }), {})
+      const end = `${today.year}-${today.month}-${today.day}`
+      const start = new Date(`${end}T12:00:00Z`)
+      start.setUTCDate(start.getUTCDate() - (days - 1))
       filters.start_date = start.toISOString().slice(0, 10)
-      filters.end_date = today
+      filters.end_date = end
     }
     analyticsApi.getDashboard(filters, controller.signal)
       .then(response => {
@@ -116,20 +129,22 @@ export default function Menu() {
       (!status ||
         (status === 'active' && item.is_active) ||
         (status === 'archived' && !item.is_active) ||
-        (status === 'no_recipe' && !item.recipe.length) ||
-        (status === 'stock_issue' &&
+        (status === 'no_recipe' && item.is_active && !item.recipe.length) ||
+        (status === 'stock_issue' && item.is_active &&
           item.estimated_available_servings === 0))
     )
   })
 
-  const displayPerformance = performance.filter(row =>
-    (!search || String(row.dish_name ?? '').toLowerCase().includes(search.toLowerCase())) &&
-    (!status || filtered.some(item => String(item.id) === String(row.menu_item_id)))
-  )
+  useEffect(() => { setRecipePage(1) }, [category, search, status, recipeSize])
+  const currentRecipePage = Math.min(recipePage, Math.max(1, Math.ceil(filtered.length / recipeSize)))
+  const recipeCards = filtered.slice((currentRecipePage - 1) * recipeSize, currentRecipePage * recipeSize)
+
+  const displayPerformance = performance
   const ranked = [...displayPerformance].sort((a, b) =>
     Number(b.contribution_profit) - Number(a.contribution_profit)
   )
   const model = classifyMenu(displayPerformance)
+  const visiblePerformance = model.items.filter(row => (!classification || row.classification === classification) && String(row.dish_name ?? '').toLowerCase().includes(dishSearch.toLowerCase()))
 
   const activeItems = catalog.items.filter(
     item => item.is_active
@@ -361,7 +376,8 @@ export default function Menu() {
 
         <div className="space-y-6">
 
-          {analyticsLoading ? (
+          {analyticsLoading && performance.length > 0 && <p role="status" className="rounded-lg bg-teal-50 p-3 text-sm text-teal-800">Updating historical analytics… Showing previous results.</p>}
+          {analyticsLoading && !performance.length ? (
             <p className="py-10 text-center">
               Loading historical performance...
             </p>
@@ -387,15 +403,16 @@ export default function Menu() {
                 <h2 className="font-semibold">
                   Top contribution-generating dishes
                 </h2>
+                <label className="mt-2 flex items-center gap-2 text-sm text-slate-500">Show <select value={rankingSize} onChange={e => setRankingSize(Number(e.target.value))} className="rounded border p-1">{[5,8,10,20].map(n => <option key={n} value={n}>Top {n}</option>)}</select></label>
 
-                <div className="mt-5 h-80">
+                <div className="mt-4 overflow-y-auto" style={{ maxHeight: 420 }}>
                   <ResponsiveContainer
                     width="100%"
-                    height="100%"
+                    height={Math.max(220, Math.min(rankingSize, ranked.length) * 35 + 45)}
                   >
                     <BarChart
                       layout="vertical"
-                      data={ranked.slice(0, 8)}
+                      data={ranked.slice(0, rankingSize)}
                     >
 
                       <CartesianGrid
@@ -414,6 +431,7 @@ export default function Menu() {
                       <Tooltip formatter={money} />
 
                       <Bar
+                        isAnimationActive={false}
                         dataKey="contribution_profit"
                         name="Contribution profit"
                         fill="#0d9488"
@@ -429,30 +447,22 @@ export default function Menu() {
 
               </section>
 
-              <section className="overflow-x-auto rounded-xl border bg-white p-5">
+              <section className="min-w-0 rounded-xl border bg-white p-5">
 
                 <h2 className="mb-4 font-semibold">
                   Dish performance analysis
                 </h2>
+                <div className="mb-3 flex flex-wrap gap-2"><input aria-label="Search dish performance" placeholder="Search dishes..." value={dishSearch} onChange={e => setDishSearch(e.target.value)} className={control}/><select aria-label="Classification" value={classification} onChange={e => setClassification(e.target.value)} className={control}><option value="">All classifications</option>{[...new Set(model.items.map(r => r.classification))].map(c => <option key={c}>{c}</option>)}</select></div>
+                <p className="text-xs text-slate-500">Table filters do not change the matrix classification thresholds.</p>
 
-                <table className="w-full whitespace-nowrap text-left text-sm">
-
-                  <thead className="bg-slate-50">
-                    <tr>
-                      {[
+                <AdaptiveTable preferenceKey="dish-performance" headings={[
                         'Dish',
                         'Units sold',
                         'Revenue',
                         'Contribution / unit',
                         'Classification',
-                      ].map(h => (
-                        <th key={h} className="p-3">{h}</th>
-                      ))}
-                    </tr>
-                  </thead>
-
-                  <tbody>
-                    {model.items.map(row => (
+                      ]} required={['Dish']} resetKey={`${days}:${category}:${classification}:${dishSearch}`}>
+                    {visiblePerformance.map(row => (
                       <tr
                         key={row.menu_item_id}
                         className="border-b"
@@ -485,9 +495,7 @@ export default function Menu() {
 
                       </tr>
                     ))}
-                  </tbody>
-
-                </table>
+                  </AdaptiveTable>
 
               </section>
 
@@ -499,17 +507,13 @@ export default function Menu() {
 
       {tab === 'menu' && !loading && !error && (
 
-        <section className="overflow-x-auto rounded-xl border bg-white p-5">
+        <section className="min-w-0 rounded-xl border bg-white p-5">
 
           <h2 className="mb-4 font-semibold">
             Manage menu · {filtered.length} dishes
           </h2>
 
-          <table className="w-full whitespace-nowrap text-left text-sm">
-
-            <thead className="bg-slate-50">
-              <tr>
-                {[
+          <AdaptiveTable preferenceKey="manage-menu" headings={[
                   'Dish',
                   'Price',
                   'Food cost',
@@ -517,13 +521,7 @@ export default function Menu() {
                   'Est. servings',
                   'Availability',
                   'Actions',
-                ].map(h => (
-                  <th key={h} className="p-3">{h}</th>
-                ))}
-              </tr>
-            </thead>
-
-            <tbody>
+                ]} required={['Dish','Actions']} resetKey={`${category}:${search}:${status}`}>
 
               {filtered.map(item => (
                 <tr key={item.id} className="border-b">
@@ -590,73 +588,34 @@ export default function Menu() {
                 </tr>
               ))}
 
-            </tbody>
-
-          </table>
-
-          {!filtered.length && (
-            <p className="py-10 text-center text-slate-500">
-              No matching dishes.
-            </p>
-          )}
+            </AdaptiveTable>
 
         </section>
       )}
 
       {tab === 'recipes' && !loading && !error && (
-
-        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-
-          {filtered.map(item => (
-            <article
-              key={item.id}
-              className="space-y-4 rounded-xl border bg-white p-5"
-            >
-
-              <div className="flex items-center justify-between">
-                <h3 className="font-semibold">
-                  {item.name}
-                </h3>
-
-                <ChefHat className="text-brand-600" />
-              </div>
-
-              <p className="text-sm text-slate-500">
-                {item.recipe.length} recipe ingredients
-              </p>
-
-              {item.recipe.map(row => (
-                <div
-                  key={row.ingredient_id}
-                  className="flex justify-between text-sm"
-                >
-                  <span>{row.ingredient_name}</span>
-                  <strong>
-                    {row.quantity} {row.unit}
-                  </strong>
+        <section className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-white p-4">
+            <div><h2 className="font-semibold">Recipe management</h2><p className="text-xs text-slate-500">{number(filtered.length)} matching dishes · Ingredient quantities per recipe</p></div>
+            <label className="flex items-center gap-2 text-sm">Cards per page<select className={control} value={recipeSize} onChange={e => { setRecipeSize(Number(e.target.value)); setRecipePage(1) }}>{[6,9,12,24].map(n => <option key={n} value={n}>{n}</option>)}</select></label>
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+            {recipeCards.map(item => (
+              <article key={item.id} className="flex min-w-0 flex-col gap-4 rounded-xl border bg-white p-5 shadow-sm">
+                <div className="flex items-start justify-between gap-3"><h3 className="font-semibold">{item.name}</h3><ChefHat className="shrink-0 text-brand-600" /></div>
+                <p className="text-sm text-slate-500">{item.recipe.length} recipe ingredients</p>
+                <div className="flex-1 space-y-2">
+                  {item.recipe.map(row => <div key={row.ingredient_id} className="flex justify-between gap-3 text-sm"><span>{row.ingredient_name}</span><strong className="shrink-0">{formatQuantity(row.quantity, row.unit, { purpose: 'recipe' })}</strong></div>)}
+                  {!item.recipe.length && <p className="text-sm text-amber-700">No recipe configured.</p>}
                 </div>
-              ))}
-
-              <div className="flex justify-between border-t pt-3">
-                <span>Preparation cost</span>
-                <strong>{money(item.food_cost)}</strong>
-              </div>
-
-              <button
-                onClick={() =>
-                  setDrawer({ mode: 'recipe', item })
-                }
-                className="w-full rounded-lg border border-brand-600 p-3 text-sm text-brand-700"
-              >
-                {item.recipe.length
-                  ? 'Modify recipe'
-                  : 'Create recipe'}
-              </button>
-
-            </article>
-          ))}
-
-        </div>
+                <div className="flex justify-between gap-2 border-t pt-3"><span>Preparation cost</span><strong>{money(item.food_cost)}</strong></div>
+                <button type="button" onClick={() => setDrawer({ mode: 'recipe', item })} className="w-full rounded-lg border border-brand-600 p-3 text-sm text-brand-700 hover:bg-brand-50">{item.recipe.length ? 'Modify recipe' : 'Create recipe'}</button>
+              </article>
+            ))}
+          </div>
+          {!filtered.length && <p className="rounded-xl border bg-white p-6 text-center text-sm text-slate-500">No matching recipes.</p>}
+          <div className="rounded-xl border bg-white"><TablePager page={currentRecipePage} total={filtered.length} size={recipeSize} onPage={setRecipePage} /></div>
+        </section>
       )}
 
       <Drawer

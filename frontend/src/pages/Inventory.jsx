@@ -1,3 +1,4 @@
+import { formatQuantity } from '../utils/quantity'
 
 import { useEffect, useState } from 'react'
 
@@ -33,12 +34,14 @@ import {
 import { stockApi } from '../api/stock'
 import { money, number } from '../utils/format'
 
+import AdaptiveTable from '../components/common/AdaptiveTable'
+import ExpandableList from '../components/common/ExpandableList'
 import Drawer from '../components/common/Drawer'
 import IngredientForm from '../components/inventory/IngredientForm'
 import StockMovementForm from '../components/inventory/StockMovementForm'
 
 const COLORS = [
-  '#0d9488',
+  '#16a34a',
   '#d97706',
   '#dc2626',
   '#2563eb',
@@ -83,6 +86,11 @@ function groupCost(rows, getKey) {
 
 export default function Inventory() {
   const location = useLocation()
+  return <InventoryWorkspace key={location.pathname} />
+}
+
+function InventoryWorkspace() {
+  const location = useLocation()
 
   const [searchParams, setSearchParams] =
     useSearchParams()
@@ -107,22 +115,26 @@ export default function Inventory() {
     }
     return null
   })
+  useEffect(() => {
+    if (action === 'ingredient') setDrawer({ mode: 'ingredient', item: null })
+    if (action === 'purchase' || action === 'wastage') setDrawer({ mode: 'movement', type: action.toUpperCase(), ingredient: null })
+    if (action === 'alerts') changeStatus('ATTENTION')
+  }, [action])
   const [busy, setBusy] = useState(false)
   const [refresh, changeRefresh] = useState(0)
-  const [page, setPage] = useState(1)
   const [result, setResult] = useState(null)
 
-  const setDays = value => { changeDays(value); setPage(1) }
-  const setSearch = value => { changeSearch(value); setPage(1) }
-  const setStatus = value => { changeStatus(value); setPage(1) }
-  const setIngredientFilter = value => { changeIngredientFilter(value); setPage(1) }
-  const setReasonFilter = value => { changeReasonFilter(value); setPage(1) }
-  const setRefresh = value => { changeRefresh(value); setPage(1) }
+  const setDays = value => { changeDays(value) }
+  const setSearch = value => { changeSearch(value) }
+  const setStatus = value => { changeStatus(value) }
+  const setIngredientFilter = value => { changeIngredientFilter(value) }
+  const setReasonFilter = value => { changeReasonFilter(value) }
+  const setRefresh = value => { changeRefresh(value) }
 
   const loading = result?.days !== days || result?.refresh !== refresh
-  const error = loading ? '' : result.error
-  const ingredients = loading || error ? [] : result.ingredients
-  const movements = loading || error ? [] : result.movements
+  const error = loading ? '' : result?.error
+  const ingredients = result?.ingredients ?? []
+  const movements = result?.movements ?? []
 
   useEffect(() => {
     let active = true
@@ -143,6 +155,7 @@ export default function Inventory() {
   }, [days, refresh])
 
   const openMovement = (type, ingredient = null) => {
+    if (loading || error) return
     setDrawer({ mode: 'movement', type, ingredient })
   }
 
@@ -238,7 +251,7 @@ export default function Inventory() {
     (
       `${m.ingredient_name} ${m.reason || ''} ${m.supplier || ''} ${m.reference || ''}`
         .toLowerCase()
-        .includes(search.toLowerCase())
+        .includes(mode === 'inventory' ? '' : search.toLowerCase())
     )
   )
 
@@ -247,13 +260,13 @@ export default function Inventory() {
     m => localDate(m.created_at)
   ).sort((a, b) => a.name.localeCompare(b.name))
 
-  const ingredientCosts = groupCost(
-    baseMovements.filter(m =>
-      !reasonFilter ||
-      (m.reason || 'Not recorded') === reasonFilter
-    ),
-    m => m.ingredient_name
-  ).sort((a, b) => b.value - a.value)
+  const comparisonRows = baseMovements.filter(m =>
+    (!reasonFilter || (m.reason || 'Not recorded') === reasonFilter) &&
+    `${m.ingredient_name} ${m.reason || ''} ${m.supplier || ''} ${m.reference || ''}`.toLowerCase().includes(mode === 'inventory' ? '' : search.toLowerCase())
+  )
+  const ingredientCosts = groupCost(comparisonRows, m => String(m.ingredient_id))
+    .map(row => ({ ...row, id: row.name, name: ingredients.find(i => String(i.id) === row.name)?.name ?? comparisonRows.find(m => String(m.ingredient_id) === row.name)?.ingredient_name ?? row.name }))
+    .sort((a,b) => b.value - a.value)
 
   const reasonCosts = groupCost(
     baseMovements.filter(m =>
@@ -268,20 +281,6 @@ export default function Inventory() {
     0
   )
 
-  const pageSize = 15
-
-  const pageCount = Math.max(
-    1,
-    Math.ceil(filteredMovements.length / pageSize)
-  )
-
-  const currentPage = Math.min(page, pageCount)
-
-  const visibleMovements = filteredMovements.slice(
-    (currentPage - 1) * pageSize,
-    currentPage * pageSize
-  )
-
   const saved = () => {
     closeDrawer()
     setNotice(
@@ -290,17 +289,7 @@ export default function Inventory() {
     setRefresh(v => v + 1)
   }
 
-  const selectIngredientChart = name => {
-    const item = ingredients.find(i => i.name === name)
-
-    if (item) {
-      setIngredientFilter(old =>
-        old === String(item.id)
-          ? ''
-          : String(item.id)
-      )
-    }
-  }
+  const selectIngredientChart = id => setIngredientFilter(old => old === id ? '' : id)
 
   const movementType =
     mode === 'wastage' ? 'WASTAGE' : 'PURCHASE'
@@ -382,7 +371,8 @@ export default function Inventory() {
         </div>
       )}
 
-      {loading ? (
+      {loading && result && !result.error && <p role="status" className="rounded-lg border border-teal-100 bg-teal-50 p-3 text-sm text-teal-800">Refreshing stock data… Showing the previous date range until the update completes.</p>}
+      {loading && (!result || result.error) ? (
         <div className="flex justify-center gap-3 py-20">
           <LoaderCircle className="animate-spin" />
           Loading restaurant stock...
@@ -421,7 +411,7 @@ export default function Inventory() {
 
               </div>
 
-              <div className="grid gap-5 xl:grid-cols-2">
+              <div className="grid items-start gap-5 xl:grid-cols-2">
 
                 <section className={card}>
                   <h2 className="font-semibold">
@@ -433,6 +423,7 @@ export default function Inventory() {
                     <ResponsiveContainer width="100%" height="100%">
                       <PieChart>
                         <Pie
+                          isAnimationActive={false}
                           data={stockHealth}
                           dataKey="value"
                           nameKey="name"
@@ -491,8 +482,7 @@ export default function Inventory() {
                     reorder thresholds.
                   </p>
 
-                  <div className="mt-4 space-y-3">
-
+                  <ExpandableList preferenceKey="purchase-requirements" empty="No current stock alerts.">
                     {[...outOfStock, ...lowStock].map(item => (
                       <div
                         key={item.id}
@@ -509,15 +499,12 @@ export default function Inventory() {
                           </p>
 
                           <p className="text-xs text-slate-500">
-                            Shortfall: {number(Math.max(
-                              0,
-                              item.reorder_level -
-                                item.current_stock
-                            ))} {item.unit}
+                            Shortfall: {formatQuantity(Math.max(0, Number(item.reorder_level) - Number(item.current_stock)), item.unit)}
                           </p>
                         </div>
 
                         <button
+                          disabled={loading}
                           onClick={() =>
                             openMovement('PURCHASE', item)
                           }
@@ -527,15 +514,7 @@ export default function Inventory() {
                         </button>
                       </div>
                     ))}
-
-                    {!lowStock.length &&
-                     !outOfStock.length && (
-                      <p className="py-10 text-center text-sm text-green-700">
-                        No current stock alerts.
-                      </p>
-                    )}
-
-                  </div>
+                  </ExpandableList>
 
                 </section>
 
@@ -575,13 +554,9 @@ export default function Inventory() {
 
                 </div>
 
-                <div className="mt-5 overflow-x-auto">
+                <div className="mt-4 min-w-0">
 
-                  <table className="w-full whitespace-nowrap text-left text-sm">
-
-                    <thead className="bg-slate-50">
-                      <tr>
-                        {[
+                  <AdaptiveTable preferenceKey="ingredient-inventory" headings={[
                           'Ingredient',
                           'Stock',
                           'Reorder level',
@@ -589,15 +564,7 @@ export default function Inventory() {
                           'Stock value',
                           'Status',
                           'Actions',
-                        ].map(label => (
-                          <th key={label} className="p-3">
-                            {label}
-                          </th>
-                        ))}
-                      </tr>
-                    </thead>
-
-                    <tbody>
+                        ]} required={['Ingredient','Actions']} resetKey={`${search}:${status}`}>
                       {visibleIngredients.map(item => (
                         <tr key={item.id} className="border-b">
 
@@ -606,11 +573,11 @@ export default function Inventory() {
                           </td>
 
                           <td className="p-3">
-                            {item.current_stock} {item.unit}
+                            {formatQuantity(item.current_stock, item.unit)}
                           </td>
 
                           <td className="p-3">
-                            {item.reorder_level} {item.unit}
+                            {formatQuantity(item.reorder_level, item.unit)}
                           </td>
 
                           <td className="p-3">
@@ -637,6 +604,7 @@ export default function Inventory() {
                             <div className="flex gap-3">
 
                               <button
+                                disabled={loading}
                                 title="Edit ingredient"
                                 onClick={() =>
                                   setDrawer({
@@ -687,15 +655,7 @@ export default function Inventory() {
 
                         </tr>
                       ))}
-                    </tbody>
-
-                  </table>
-
-                  {!visibleIngredients.length && (
-                    <p className="py-10 text-center text-slate-500">
-                      No matching ingredients.
-                    </p>
-                  )}
+                    </AdaptiveTable>
 
                 </div>
 
@@ -704,250 +664,7 @@ export default function Inventory() {
             </>
           )}
 
-          {mode !== 'inventory' && (
-
-            <>
-
-              <div className="grid gap-4 sm:grid-cols-3">
-
-                {[
-                  [
-                    mode === 'wastage'
-                      ? 'Recorded wastage cost'
-                      : 'Purchase expenditure',
-                    money(totalMovementCost),
-                  ],
-                  [
-                    mode === 'wastage'
-                      ? 'Wastage events'
-                      : 'Purchase entries',
-                    number(filteredMovements.length),
-                  ],
-                  [
-                    'Affected ingredients',
-                    new Set(
-                      filteredMovements.map(
-                        m => m.ingredient_id
-                      )
-                    ).size,
-                  ],
-                ].map(([label, value]) => (
-                  <article key={label} className={card}>
-                    <p className="text-sm text-slate-500">
-                      {label}
-                    </p>
-
-                    <p className="mt-3 text-2xl font-bold">
-                      {value}
-                    </p>
-                  </article>
-                ))}
-
-              </div>
-
-              <section className={card}>
-
-                <h2 className="font-semibold">
-                  {mode === 'wastage'
-                    ? 'Daily financial losses'
-                    : 'Daily purchase expenditure'}
-                </h2>
-
-                <div className="mt-5 h-72">
-
-                  {daily.length ? (
-                    <ResponsiveContainer width="100%" height="100%">
-                      <BarChart data={daily}>
-                        <CartesianGrid
-                          strokeDasharray="3 3"
-                          vertical={false}
-                        />
-                        <XAxis
-                          dataKey="name"
-                          tickFormatter={v => v.slice(5)}
-                        />
-                        <YAxis />
-                        <Tooltip formatter={money} />
-                        <Bar
-                          dataKey="value"
-                          name="Amount"
-                          fill={
-                            mode === 'wastage'
-                              ? '#dc2626'
-                              : '#0d9488'
-                          }
-                          radius={[4, 4, 0, 0]}
-                        />
-                      </BarChart>
-                    </ResponsiveContainer>
-                  ) : (
-                    <p className="py-20 text-center text-slate-500">
-                      No matching records.
-                    </p>
-                  )}
-
-                </div>
-
-              </section>
-
-              <div className="grid gap-5 xl:grid-cols-2">
-
-                <section className={card}>
-
-                  <h2 className="font-semibold">
-                    Cost by ingredient
-                  </h2>
-
-                  <p className="text-xs text-slate-500">
-                    Click an ingredient to filter transactions.
-                  </p>
-
-                  <div className="mt-4 space-y-4">
-
-                    {ingredientCosts.map(item => (
-                      <button
-                        key={item.name}
-                        onClick={() =>
-                          selectIngredientChart(item.name)
-                        }
-                        className="block w-full text-left"
-                      >
-                        <div className="flex justify-between text-sm">
-                          <span>{item.name}</span>
-                          <strong>{money(item.value)}</strong>
-                        </div>
-
-                        <div className="mt-2 h-3 rounded-full bg-slate-100">
-                          <div
-                            className="h-full rounded-full bg-brand-600"
-                            style={{
-                              width: `${
-                                item.value /
-                                Math.max(
-                                  1,
-                                  ingredientCosts[0]?.value || 0
-                                ) * 100
-                              }%`,
-                            }}
-                          />
-                        </div>
-                      </button>
-                    ))}
-
-                  </div>
-
-                </section>
-
-                {mode === 'wastage' ? (
-
-                  <section className={card}>
-
-                    <h2 className="font-semibold">
-                      Why are ingredients being wasted?
-                    </h2>
-
-                    <div className="h-64">
-                      <ResponsiveContainer width="100%" height="100%">
-                        <PieChart>
-                          <Pie
-                            data={reasonCosts.filter(r => r.value > 0)}
-                            dataKey="value"
-                            nameKey="name"
-                            innerRadius="50%"
-                            outerRadius="80%"
-                            cursor="pointer"
-                            onClick={entry => {
-                              const name =
-                                (entry.payload ?? entry).name
-
-                              setReasonFilter(old =>
-                                old === name ? '' : name
-                              )
-                            }}
-                          >
-                            {reasonCosts
-                              .filter(r => r.value > 0)
-                              .map((row, index) => (
-                                <Cell
-                                  key={row.name}
-                                  fill={COLORS[index % COLORS.length]}
-                                />
-                              ))}
-                          </Pie>
-                          <Tooltip formatter={money} />
-                        </PieChart>
-                      </ResponsiveContainer>
-                    </div>
-
-                    {reasonCosts.map(row => (
-                      <button
-                        key={row.name}
-                        onClick={() =>
-                          setReasonFilter(old =>
-                            old === row.name ? '' : row.name
-                          )
-                        }
-                        className="flex w-full justify-between p-2 text-sm hover:bg-slate-50"
-                      >
-                        {row.name}
-                        <strong>{money(row.value)}</strong>
-                      </button>
-                    ))}
-
-                  </section>
-
-                ) : (
-
-                  <section className={card}>
-                    <h2 className="font-semibold">
-                      Purchasing insights
-                    </h2>
-
-                    {ingredientCosts.length ? (
-                      <div className="mt-5 space-y-3">
-                        <p className="text-sm text-slate-500">
-                          Largest recorded purchase expense
-                        </p>
-
-                        <p className="text-xl font-bold">
-                          {ingredientCosts[0].name}
-                        </p>
-
-                        <p className="text-2xl text-brand-700">
-                          {money(ingredientCosts[0].value)}
-                        </p>
-
-                        <p className="text-sm text-slate-500">
-                          Review purchase frequency and
-                          current stock before placing
-                          another order.
-                        </p>
-                      </div>
-                    ) : (
-                      <p className="mt-4 text-sm text-slate-500">
-                        No purchase insights available.
-                      </p>
-                    )}
-                  </section>
-
-                )}
-
-              </div>
-
-            </>
-          )}
-
-          <section className={card}>
-
-            <h2 className="font-semibold">
-              {mode === 'inventory'
-                ? 'Stock movement history'
-                : mode === 'wastage'
-                  ? 'Wastage records'
-                  : 'Purchase records'}
-            </h2>
-
-            <div className="mt-4 flex flex-wrap gap-2">
+          <section className={card}><h2 className="font-semibold">Movement filters</h2><p className="mt-1 text-xs text-slate-500">Date range and ingredient selection apply to movement analytics and records.</p>            <div className="mt-4 flex flex-wrap gap-2">
 
               {[
                 [1, 'Today'],
@@ -1031,13 +748,255 @@ export default function Inventory() {
 
             </div>
 
-            <div className="mt-5 overflow-x-auto">
+</section>
 
-              <table className="w-full whitespace-nowrap text-left text-sm">
+          {mode !== 'inventory' && (
 
-                <thead className="bg-slate-50">
-                  <tr>
-                    {[
+            <>
+
+              <div className="grid gap-4 sm:grid-cols-3">
+
+                {[
+                  [
+                    mode === 'wastage'
+                      ? 'Recorded wastage cost'
+                      : 'Purchase expenditure',
+                    money(totalMovementCost),
+                  ],
+                  [
+                    mode === 'wastage'
+                      ? 'Wastage events'
+                      : 'Purchase entries',
+                    number(filteredMovements.length),
+                  ],
+                  [
+                    'Affected ingredients',
+                    new Set(
+                      filteredMovements.map(
+                        m => m.ingredient_id
+                      )
+                    ).size,
+                  ],
+                ].map(([label, value]) => (
+                  <article key={label} className={card}>
+                    <p className="text-sm text-slate-500">
+                      {label}
+                    </p>
+
+                    <p className="mt-3 text-2xl font-bold">
+                      {value}
+                    </p>
+                  </article>
+                ))}
+
+              </div>
+
+              <section className={card}>
+
+                <h2 className="font-semibold">
+                  {mode === 'wastage'
+                    ? 'Daily financial losses'
+                    : 'Daily purchase expenditure'}
+                </h2>
+
+                <div className="mt-5 h-72">
+
+                  {daily.length ? (
+                    <ResponsiveContainer width="100%" height="100%">
+                      <BarChart data={daily}>
+                        <CartesianGrid
+                          strokeDasharray="3 3"
+                          vertical={false}
+                        />
+                        <XAxis
+                          dataKey="name"
+                          tickFormatter={v => v.slice(5)}
+                        />
+                        <YAxis />
+                        <Tooltip formatter={money} />
+                        <Bar
+                          isAnimationActive={false}
+                          dataKey="value"
+                          name="Amount"
+                          fill={
+                            mode === 'wastage'
+                              ? '#dc2626'
+                              : '#0d9488'
+                          }
+                          radius={[4, 4, 0, 0]}
+                        />
+                      </BarChart>
+                    </ResponsiveContainer>
+                  ) : (
+                    <p className="py-20 text-center text-slate-500">
+                      No matching records.
+                    </p>
+                  )}
+
+                </div>
+
+              </section>
+
+              <div className="grid items-start gap-5 xl:grid-cols-2">
+
+                <section className={card}>
+
+                  <h2 className="font-semibold">
+                    Cost by ingredient
+                  </h2>
+
+                  <p className="text-xs text-slate-500">
+                    Comparison across ingredients in the selected period. Click to filter totals and records.
+                  </p>
+
+                  <ExpandableList key={mode} preferenceKey={`${mode}-ingredient-costs`}>
+                    {ingredientCosts.map(item => (
+                      <button
+                        key={item.id}
+                        aria-pressed={ingredientFilter === item.id}
+                        onClick={() =>
+                          selectIngredientChart(item.id)
+                        }
+                        className={`block w-full rounded-lg border p-2 text-left ${ingredientFilter === item.id ? 'border-teal-500 bg-teal-50' : 'border-transparent hover:bg-slate-50'}`}
+                      >
+                        <div className="flex justify-between text-sm">
+                          <span>{item.name}</span>
+                          <strong>{money(item.value)}</strong>
+                        </div>
+
+                        <div className="mt-2 h-3 rounded-full bg-slate-100">
+                          <div
+                            className="h-full rounded-full bg-brand-600"
+                            style={{
+                              width: `${
+                                item.value /
+                                Math.max(
+                                  1,
+                                  ingredientCosts[0]?.value || 0
+                                ) * 100
+                              }%`,
+                            }}
+                          />
+                        </div>
+                      </button>
+                    ))}
+                  </ExpandableList>
+                </section>
+
+                {mode === 'wastage' ? (
+
+                  <section className={card}>
+
+                    <h2 className="font-semibold">
+                      Why are ingredients being wasted?
+                    </h2>
+                    <p className="mt-1 text-xs text-slate-500">Comparison across reasons for the selected ingredient and date range, before text search.</p>
+
+                    <div className="h-64">
+                      <ResponsiveContainer width="100%" height="100%">
+                        <PieChart>
+                          <Pie
+                          isAnimationActive={false}
+                            data={reasonCosts.filter(r => r.value > 0)}
+                            dataKey="value"
+                            nameKey="name"
+                            innerRadius="50%"
+                            outerRadius="80%"
+                            cursor="pointer"
+                            onClick={entry => {
+                              const name =
+                                (entry.payload ?? entry).name
+
+                              setReasonFilter(old =>
+                                old === name ? '' : name
+                              )
+                            }}
+                          >
+                            {reasonCosts
+                              .filter(r => r.value > 0)
+                              .map((row, index) => (
+                                <Cell
+                                  key={row.name}
+                                  fill={COLORS[index % COLORS.length]}
+                                />
+                              ))}
+                          </Pie>
+                          <Tooltip formatter={money} />
+                        </PieChart>
+                      </ResponsiveContainer>
+                    </div>
+
+                    <ExpandableList preferenceKey="wastage-reasons">{reasonCosts.map(row => (
+                      <button
+                        key={row.name}
+                        onClick={() =>
+                          setReasonFilter(old =>
+                            old === row.name ? '' : row.name
+                          )
+                        }
+                        className="flex w-full justify-between p-2 text-sm hover:bg-slate-50"
+                      >
+                        {row.name}
+                        <strong>{money(row.value)}</strong>
+                      </button>
+                    ))}</ExpandableList>
+
+                  </section>
+
+                ) : (
+
+                  <section className={card}>
+                    <h2 className="font-semibold">
+                      Purchasing insights
+                    </h2>
+
+                    {ingredientCosts.length ? (
+                      <div className="mt-5 space-y-3">
+                        <p className="text-sm text-slate-500">
+                          Largest purchase expense across ingredients (comparison scope)
+                        </p>
+
+                        <p className="text-xl font-bold">
+                          {ingredientCosts[0].name}
+                        </p>
+
+                        <p className="text-2xl text-brand-700">
+                          {money(ingredientCosts[0].value)}
+                        </p>
+
+                        <p className="text-sm text-slate-500">
+                          Review purchase frequency and
+                          current stock before placing
+                          another order.
+                        </p>
+                      </div>
+                    ) : (
+                      <p className="mt-4 text-sm text-slate-500">
+                        No purchase insights available.
+                      </p>
+                    )}
+                  </section>
+
+                )}
+
+              </div>
+
+            </>
+          )}
+
+          <section className={card}>
+
+            <h2 className="font-semibold">
+              {mode === 'inventory'
+                ? 'Stock movement history'
+                : mode === 'wastage'
+                  ? 'Wastage records'
+                  : 'Purchase records'}
+            </h2>
+
+            <div className="mt-4 min-w-0">
+
+              <AdaptiveTable key={mode} preferenceKey={`${mode}-movements`} headings={[
                       'Date',
                       'Ingredient',
                       'Movement',
@@ -1045,17 +1004,9 @@ export default function Inventory() {
                       'Value',
                       'Reason / Supplier',
                       'Action',
-                    ].map(label => (
-                      <th key={label} className="p-3">
-                        {label}
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
+                    ]} required={['Date','Ingredient','Action']} resetKey={`${mode}:${days}:${ingredientFilter}:${reasonFilter}:${search}`}>
 
-                <tbody>
-
-                  {visibleMovements.map(row => (
+                  {filteredMovements.map(row => (
                     <tr key={row.id} className="border-b">
 
                       <td className="p-3">
@@ -1077,7 +1028,7 @@ export default function Inventory() {
                       </td>
 
                       <td className="p-3">
-                        {row.quantity} {row.unit}
+                        {formatQuantity(row.quantity, row.unit)}
                       </td>
 
                       <td className="p-3">
@@ -1098,6 +1049,7 @@ export default function Inventory() {
                                   movement: row,
                                 })
                               }
+                              disabled={loading}
                               className="flex items-center gap-2 text-brand-700"
                             >
                               <Pencil size={16} />
@@ -1109,39 +1061,7 @@ export default function Inventory() {
                     </tr>
                   ))}
 
-                </tbody>
-
-              </table>
-
-              {!visibleMovements.length && (
-                <p className="py-10 text-center text-slate-500">
-                  No matching stock movements.
-                </p>
-              )}
-
-            </div>
-
-            <div className="mt-5 flex items-center justify-between text-sm">
-
-              <button
-                disabled={currentPage <= 1}
-                onClick={() => setPage(currentPage - 1)}
-                className="rounded-lg border px-3 py-2 disabled:opacity-40"
-              >
-                Previous
-              </button>
-
-              <span>
-                Page {currentPage} of {pageCount}
-              </span>
-
-              <button
-                disabled={currentPage >= pageCount}
-                onClick={() => setPage(currentPage + 1)}
-                className="rounded-lg border px-3 py-2 disabled:opacity-40"
-              >
-                Next
-              </button>
+                </AdaptiveTable>
 
             </div>
 

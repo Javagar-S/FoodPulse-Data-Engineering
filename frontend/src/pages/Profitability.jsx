@@ -1,3 +1,4 @@
+import AdaptiveTable from '../components/common/AdaptiveTable'
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
@@ -66,13 +67,6 @@ function DetailRows({ rows }) {
       <span className="text-slate-500">{label}</span><strong className="text-right">{value}</strong>
     </div>
   ))}</div>
-}
-
-function Table({ headings, children }) {
-  return <div className="overflow-x-auto"><table className="w-full whitespace-nowrap text-left text-sm">
-    <thead className="bg-slate-50"><tr>{headings.map(h => <th key={h} scope="col" className="p-3 font-medium text-slate-600">{h}</th>)}</tr></thead>
-    <tbody>{children}</tbody>
-  </table></div>
 }
 
 export default function Profitability() {
@@ -279,14 +273,14 @@ export default function Profitability() {
                   </BarChart>
                 </ResponsiveContainer>
               </div>
-              <Table headings={['Channel', 'Net sales', 'Commission', 'Contribution', 'Margin', 'Filter']}>
+              <AdaptiveTable preferenceKey="profitability-channels" defaultSize={5} required={['Channel', 'Filter']} headings={['Channel', 'Net sales', 'Commission', 'Contribution', 'Margin', 'Filter']}>
                 {channels.map(channel => <tr key={channel.channel_id} className="border-b border-slate-100">
                   <td className="p-3"><button type="button" onClick={() => inspectChannel(channel)} className="font-medium text-brand-700">{channel.channel_name}</button></td>
                   <td className="p-3">{money(channel.net_sales)}</td><td className="p-3">{money(channel.total_commission)}</td>
                   <td className="p-3">{money(channel.contribution_profit)}</td><td className="p-3">{percent(channel.contribution_margin)}</td>
                   <td className="p-3"><button type="button" className="rounded border border-slate-200 px-3 py-1 text-brand-700" onClick={() => selectChannel(channel.channel_id)}>{String(filters.channel_id) === String(channel.channel_id) ? 'Clear filter' : 'Filter'}</button></td>
                 </tr>)}
-              </Table>
+              </AdaptiveTable>
             </> : <p className="mt-5 text-sm text-slate-500">No channel sales for this period.</p>}
           </section>
           <section id="dish-profitability" className={card}>
@@ -300,13 +294,13 @@ export default function Profitability() {
                 <option value="profit_desc">Highest contribution</option><option value="profit_asc">Lowest contribution</option><option value="revenue">Highest revenue</option><option value="margin">Lowest margin</option>
               </select>
             </div>
-            <Table headings={['Dish', 'Quantity', 'Revenue', 'Food cost', 'Contribution', 'Margin']}>
+            <AdaptiveTable preferenceKey="profitability-dishes" headings={['Dish', 'Quantity', 'Revenue', 'Food cost', 'Contribution', 'Margin']}>
               {visibleDishes.map(dish => <tr key={dish.menu_item_id} className="border-b border-slate-100 hover:bg-slate-50">
                 <td className="p-3"><button type="button" onClick={() => inspectDish(dish)} className="font-medium text-brand-700">{dish.dish_name}</button></td>
                 <td className="p-3">{number(dish.units_sold)}</td><td className="p-3">{money(dish.net_sales)}</td><td className="p-3">{money(dish.total_food_cost)}</td>
                 <td className={'p-3 font-semibold ' + (amount(dish.contribution_profit) < 0 ? 'text-red-600' : 'text-green-700')}>{money(dish.contribution_profit)}</td><td className="p-3">{percent(dish.contribution_margin)}</td>
               </tr>)}
-            </Table>
+            </AdaptiveTable>
             {!visibleDishes.length && <p className="py-8 text-center text-sm text-slate-500">No dishes match this selection.</p>}
             <p className="mt-3 text-xs text-slate-500">20% is an initial review threshold, not a universal industry benchmark.</p>
           </section>

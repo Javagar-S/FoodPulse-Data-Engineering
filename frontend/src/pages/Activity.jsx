@@ -6,8 +6,11 @@ import { exportCsv } from '../utils/exportCsv'
 
 import Drawer from '../components/common/Drawer'
 
-import { PageHeader, StatGrid, LoadState, DataTable } from '../components/common/AdminUI'
-import { dateTime, panel, control } from '../utils/adminUI'
+import { LoadState } from '../components/common/AdminUI'
+import { dateTime, control } from '../utils/adminUI'
+
+import AdaptiveTable from '../components/common/AdaptiveTable'
+import { RefreshCw, Download, Eye } from 'lucide-react'
 
 function displayValue(value) {
 
@@ -29,6 +32,10 @@ const friendly = value =>
 export default function Activity() {
 
 
+  const [hideDemo, setHideDemo] = useState(false)
+  const [user, setUser] = useState('')
+  const [from, setFrom] = useState('')
+  const [to, setTo] = useState('')
   const [search, setSearch] = useState('')
   const [entity, setEntity] = useState('')
   const [action, setAction] = useState('')
@@ -41,13 +48,19 @@ export default function Activity() {
   const { data, loading, error } = useAdminRequest(refresh, load)
   const rows = data || []
 
+  const userLabel = row => row.user_name || row.username || row.user_full_name || (row.user_id == null ? 'System / unknown' : `User #${row.user_id}`)
+  const day = value => { const d = new Date(value); if (!value || !Number.isFinite(d.getTime())) return ''; const parts = new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Kolkata',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(d); const get = k => parts.find(p=>p.type===k)?.value; return `${get('year')}-${get('month')}-${get('day')}` }
   const visible = rows.filter(row =>
+    (!hideDemo || friendly(row.action) !== 'Demo load') &&
+    (!user || String(row.user_id) === user) &&
+    (!from || (day(row.created_at) && day(row.created_at) >= from)) &&
+    (!to || (day(row.created_at) && day(row.created_at) <= to)) &&
     (!entity || row.entity_type === entity) &&
     (!action || row.action === action) &&
-    `${row.user_id} ${row.entity_id} ${row.action} ${row.reason}`
+    `${userLabel(row)} ${row.user_id} ${row.entity_id} ${row.entity_type} ${friendly(row.entity_type)} ${row.action} ${friendly(row.action)} ${row.reason}`
       .toLowerCase()
-      .includes(search.toLowerCase())
-  )
+      .includes(search.trim().toLowerCase())
+  ).sort((a,b)=>new Date(b.created_at)-new Date(a.created_at))
 
   const before = detail?.old_values || {}
   const after = detail?.new_values || {}
@@ -62,151 +75,25 @@ export default function Activity() {
     JSON.stringify(after[key])
   )
 
+  const headings = ['Activity','Date and time','Record','Reason','Details']
+  const reset = () => {setSearch('');setEntity('');setAction('');setUser('');setFrom('');setTo('');setHideDemo(false)}
   return (
-    <div className="space-y-6">
-
-      <PageHeader
-        title="Activity history"
-        description="Inspect recorded modifications and maintain accountability."
-        loading={loading}
-        onRefresh={() => setRefresh(v => v + 1)}
-      />
-
+    <div className="space-y-4">
+      <header className="flex flex-wrap items-center justify-between gap-3"><div><h1 className="text-2xl font-semibold">Activity history</h1><p className="mt-1 text-sm text-slate-500">Recorded business changes · latest 100 available records</p></div><button type="button" className={`${control} inline-flex items-center gap-2`} disabled={loading} onClick={()=>setRefresh(v=>v+1)}><RefreshCw size={16} className={loading?'animate-spin':''}/>Refresh</button></header>
       <LoadState loading={loading} error={error}>
-
-        <StatGrid items={[
-          {
-            label: 'Recorded activities',
-            value: rows.length,
-            description: 'Latest 100 available records',
-          },
-          {
-            label: 'Order activities',
-            value: rows.filter(
-              r => r.entity_type === 'ORDER'
-            ).length,
-          },
-          {
-            label: 'Inventory activities',
-            value: rows.filter(r =>
-              ['INGREDIENT', 'STOCK_MOVEMENT']
-                .includes(r.entity_type)
-            ).length,
-          },
-          {
-            label: 'Users involved',
-            value: new Set(
-              rows.map(r => r.user_id)
-            ).size,
-          },
-        ]} />
-
-        <section className={panel}>
-
-          <div className="mb-5 flex flex-wrap gap-3">
-
-            <input
-              value={search}
-              onChange={e => setSearch(e.target.value)}
-              placeholder="Search user, record or reason..."
-              className={control}
-            />
-
-            <select
-              value={entity}
-              onChange={e => setEntity(e.target.value)}
-              className={control}
-            >
-              <option value="">All record types</option>
-
-              {[...new Set(rows.map(r => r.entity_type))]
-                .map(value => (
-                  <option key={value} value={value}>
-                    {friendly(value)}
-                  </option>
-                ))}
-            </select>
-
-            <select
-              value={action}
-              onChange={e => setAction(e.target.value)}
-              className={control}
-            >
-              <option value="">All actions</option>
-
-              {[...new Set(rows.map(r => r.action))]
-                .map(value => (
-                  <option key={value} value={value}>
-                    {friendly(value)}
-                  </option>
-                ))}
-            </select>
-
-            <button
-              className={control}
-              onClick={() => exportCsv(
-                'foodpulse_activity_history.csv',
-                [
-                  'id',
-                  'user_id',
-                  'action',
-                  'entity_type',
-                  'entity_id',
-                  'reason',
-                  'created_at',
-                  'old_values',
-                  'new_values',
-                ],
-                visible
-              )}
-            >
-              Export activity
-            </button>
-
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-slate-600"><strong className="text-slate-900">{rows.length} activities</strong><span>{rows.filter(r=>r.entity_type==='ORDER').length} order changes</span><span>{rows.filter(r=>['INGREDIENT','STOCK_MOVEMENT'].includes(r.entity_type)).length} inventory changes</span><span>{new Set(rows.filter(r=>r.user_id!=null).map(r=>r.user_id)).size} users</span></div>
+        <section className="min-w-0 rounded-xl border border-slate-200 bg-white p-3 sm:p-4">
+          <div className="flex flex-wrap items-end gap-2">
+            <label className="min-w-[180px] flex-1 text-xs text-slate-500">Search<input aria-label="Search activity" value={search} onChange={e=>setSearch(e.target.value)} placeholder="User, action, record or reason" className={`${control} mt-1 w-full`}/></label>
+            {[["Record type",entity,setEntity,'entity_type'],["Action",action,setAction,'action'],["User",user,setUser,'user_id']].map(([label,value,set,key])=><label key={key} className="text-xs text-slate-500">{label}<select value={value} onChange={e=>set(e.target.value)} className={`${control} mt-1 block max-w-full`}><option value="">All</option>{[...new Set(rows.map(r=>r[key]).filter(v=>v!=null&&v!==''))].map(v=><option key={v} value={v}>{key==='user_id'?userLabel(rows.find(r=>r.user_id===v)):friendly(v)}</option>)}</select></label>)}
+            <label className="text-xs text-slate-500">From (IST)<input type="date" value={from} max={to||undefined} onChange={e=>setFrom(e.target.value)} className={`${control} mt-1 block`}/></label><label className="text-xs text-slate-500">To (IST)<input type="date" value={to} min={from||undefined} onChange={e=>setTo(e.target.value)} className={`${control} mt-1 block`}/></label>
           </div>
-
-          <DataTable
-            rows={visible}
-            columns={[
-              {
-                key: 'created_at',
-                label: 'Date and time',
-                render: row => dateTime(row.created_at),
-              },
-              {
-                key: 'user_id',
-                label: 'User',
-                render: row => `User #${row.user_id}`,
-              },
-              {
-                key: 'action',
-                label: 'Action',
-                render: row => friendly(row.action),
-              },
-              {
-                key: 'entity_type',
-                label: 'Record',
-                render: row =>
-                  `${friendly(row.entity_type)} #${row.entity_id}`,
-              },
-              { key: 'reason', label: 'Reason' },
-              {
-                key: 'details',
-                label: 'Details',
-                render: row => (
-                  <button
-                    onClick={() => setDetail(row)}
-                    className="font-medium text-brand-700"
-                  >
-                    View changes
-                  </button>
-                ),
-              },
-            ]}
-          />
-
+          <div className="mt-3 flex flex-wrap items-center gap-3"><label className="flex items-center gap-2 text-sm text-slate-600"><input type="checkbox" checked={hideDemo} onChange={e=>setHideDemo(e.target.checked)}/>Hide demo setup activities</label><button type="button" className="text-sm font-medium text-teal-700" onClick={reset}>Clear filters</button><button type="button" disabled={!visible.length} className={`${control} ml-auto inline-flex items-center gap-2 disabled:opacity-50`} onClick={()=>exportCsv('foodpulse_activity_history.csv',['id','user_id','action','entity_type','entity_id','reason','created_at','old_values','new_values'],visible)}><Download size={15}/>Export CSV</button></div>
+          {from && to && from>to && <p role="alert" className="mt-2 text-sm text-red-600">Start date must not be after end date.</p>}
+          <AdaptiveTable preferenceKey="activity-refined" headings={headings} required={['Activity','Details']} defaultSize={10} resetKey={JSON.stringify([search,entity,action,user,from,to,hideDemo])}>
+            {visible.map(row=><tr key={row.id} className="hover:bg-slate-50"><td className="px-3 py-2"><p className="font-medium">{friendly(row.action)}</p><p className="text-xs text-slate-500">{userLabel(row)}</p></td><td className="px-3 py-2 text-slate-600">{dateTime(row.created_at)}</td><td className="px-3 py-2">{friendly(row.entity_type)} #{row.entity_id}</td><td className="max-w-[260px] truncate px-3 py-2 text-slate-500" title={row.reason||''}>{row.reason||'—'}</td><td className="px-3 py-2"><button type="button" onClick={()=>setDetail(row)} className="inline-flex items-center gap-1 text-sm font-medium text-teal-700"><Eye size={15}/>View changes</button></td></tr>)}
+          </AdaptiveTable>
         </section>
-
       </LoadState>
 
       <Drawer
@@ -231,7 +118,7 @@ export default function Activity() {
 
               <p className="mt-2 text-sm text-slate-500">
                 {dateTime(detail.created_at)}
-                {' · User #'}{detail.user_id}
+                {' · '}{userLabel(detail)}
               </p>
 
               <p className="mt-3 text-sm">

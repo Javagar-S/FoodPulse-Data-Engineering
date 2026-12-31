@@ -1,3 +1,4 @@
+import AdaptiveTable from '../components/common/AdaptiveTable'
 import LiveStockAlerts from '../components/inventory/LiveStockAlerts'
 
 import { useEffect, useState } from 'react'
@@ -821,31 +822,8 @@ export default function Dashboard() {
               </Link>
             </div>
 
-            <div className="mt-5 overflow-x-auto">
-              <table className="w-full whitespace-nowrap text-left text-sm">
-
-                <thead className="bg-slate-50 text-slate-500">
-                  <tr>
-                    {[
-                      'Dish',
-                      'Units sold',
-                      'Net sales',
-                      'Contribution',
-                      'Margin',
-                    ].map((heading) => (
-                      <th
-                        key={heading}
-                        className="p-3 font-medium"
-                      >
-                        {heading}
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-
-                <tbody>
-
-                  {data.dishes.slice(0, 8).map((dish) => (
+            <AdaptiveTable preferenceKey="dashboard-top-dishes" defaultSize={5} headings={['Dish', 'Units sold', 'Net sales', 'Contribution', 'Margin']}>
+                  {data.dishes.map((dish) => (
                     <tr
                       key={dish.menu_item_id}
                       className="border-b border-slate-100 hover:bg-slate-50"
@@ -882,15 +860,7 @@ export default function Dashboard() {
                     </tr>
                   ))}
 
-                </tbody>
-              </table>
-
-              {!data.dishes.length && (
-                <p className="p-5 text-center text-slate-400">
-                  No matching dish sales
-                </p>
-              )}
-            </div>
+            </AdaptiveTable>
           </section>
 
           {/* BUSINESS INSIGHTS */}

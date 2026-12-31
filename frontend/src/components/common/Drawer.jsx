@@ -31,9 +31,34 @@ export default function Drawer({
 
         if (!busy) onClose()
       }}
-      className="fixed inset-y-0 right-0 left-auto m-0 h-full max-h-none w-full max-w-xl border-0 bg-white p-0 shadow-2xl backdrop:bg-black/40"
+      className="fp-workspace-drawer fixed inset-y-0 right-0 left-auto m-0 h-full max-h-none w-full max-w-xl border-0 bg-white p-0 shadow-2xl backdrop:bg-black/40"
     >
 
+      <style>{`
+        .fp-workspace-drawer[open]:has([data-foodpulse-pos]) {
+          display: flex;
+          flex-direction: column;
+          width: min(1280px, 100vw);
+          max-width: none;
+          height: 100vh;
+          height: 100dvh;
+          overflow: hidden;
+        }
+        .fp-workspace-drawer:has([data-foodpulse-pos]) > header {
+          flex-shrink: 0;
+          padding: 12px 20px;
+        }
+        .fp-workspace-drawer:has([data-foodpulse-pos]) > .fp-workspace-drawer-body {
+          flex: 1;
+          min-height: 0;
+          padding: 0;
+          overflow: hidden;
+        }
+        @media (max-height: 480px) {
+          .fp-workspace-drawer[open]:has([data-foodpulse-pos]) { overflow-y: auto; }
+          .fp-workspace-drawer:has([data-foodpulse-pos]) > .fp-workspace-drawer-body { flex: none; height: 480px; overflow: visible; }
+        }
+      `}</style>
       <header className="sticky top-0 z-10 flex items-center justify-between border-b bg-white p-5">
 
         <h2 className="text-xl font-bold">
@@ -52,7 +77,7 @@ export default function Drawer({
 
       </header>
 
-      <div className="p-5">
+      <div className="fp-workspace-drawer-body p-5">
         {children}
       </div>
 

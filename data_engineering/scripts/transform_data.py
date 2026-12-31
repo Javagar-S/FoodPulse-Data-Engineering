@@ -1,6 +1,8 @@
 import os
 import io
 import json
+import logging
+from time import perf_counter
 
 from decimal import Decimal, InvalidOperation
 from datetime import datetime, timezone
@@ -10,6 +12,9 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 from .s3_client import get_s3_client, BUCKET_NAME
+
+
+logger = logging.getLogger(__name__)
 
 
 REQUIRED_COLUMNS = {
@@ -344,6 +349,8 @@ def write_parquet(client, records, schema, key):
 
 def validate_and_transform(manifest):
 
+    started = perf_counter()
+    logger.info("Silver transformation started")
     client = get_s3_client()
 
     run_id = manifest["run_id"]
@@ -376,6 +383,8 @@ def validate_and_transform(manifest):
 
     for name, metadata in manifest["tables"].items():
 
+        table_started = perf_counter()
+        logger.info("Reading Bronze table %s (%s rows)", name, metadata["rows"])
         df = read_csv(
             client,
             metadata["object_key"]
@@ -386,6 +395,8 @@ def validate_and_transform(manifest):
                 f"Source row count mismatch: {name}"
             )
 
+        logger.info("Read %s in %.2fs; validating rows", name, perf_counter() - table_started)
+        validation_started = perf_counter()
         valid, rejected, schema = clean_table(
             name,
             df
@@ -394,16 +405,29 @@ def validate_and_transform(manifest):
         valid_tables[name] = valid
         rejected_tables[name] = rejected
         schemas[name] = schema
+        logger.info("Validated %s in %.2fs: valid=%s rejected=%s", name, perf_counter() - validation_started, len(valid), len(rejected))
 
     # Stage 2: Validate foreign-key relationships.
 
+    fk_started = perf_counter()
+    pass_number = 0
+    logger.info("Starting foreign-key validation")
     changed = True
 
     while changed:
 
+        pass_number += 1
+
         changed = False
 
         for child, relationships in RELATIONSHIPS.items():
+
+            # Build each parent lookup once per child table, per pass.
+            # Rebuild on subsequent passes to preserve cascading rejection.
+            parent_id_sets = {
+                parent: {item["record"]["id"] for item in valid_tables[parent]}
+                for parent in {parent for _, parent in relationships}
+            }
 
             remaining = []
 
@@ -413,10 +437,7 @@ def validate_and_transform(manifest):
 
                 for foreign_key, parent in relationships:
 
-                    parent_ids = {
-                        item["record"]["id"]
-                        for item in valid_tables[parent]
-                    }
+                    parent_ids = parent_id_sets[parent]
 
                     value = entry["record"][foreign_key]
 
@@ -443,8 +464,13 @@ def validate_and_transform(manifest):
 
             valid_tables[child] = remaining
 
+        logger.info("Foreign-key pass %s completed (changed=%s)", pass_number, changed)
+
+    logger.info("Foreign-key validation completed in %.2fs", perf_counter() - fk_started)
+
     # Stage 3: Reject incomplete orders.
 
+    logger.info("Checking incomplete orders")
     bad_order_ids = set()
 
     for row in rejected_tables["order_items"]:
@@ -510,6 +536,8 @@ def validate_and_transform(manifest):
 
     for name in manifest["tables"]:
 
+        upload_started = perf_counter()
+        logger.info("Writing Silver table %s", name)
         records = [
             entry["record"]
             for entry in valid_tables[name]
@@ -562,6 +590,7 @@ def validate_and_transform(manifest):
             "quarantine_key": quarantine_key
         }
 
+        logger.info("Silver/quarantine output for %s completed in %.2fs", name, perf_counter() - upload_started)
         print(
             f"{name}: "
             f"source={source_count}, "
@@ -592,6 +621,6 @@ def validate_and_transform(manifest):
         ContentType="application/json"
     )
 
-    print("Silver transformation completed")
+    logger.info("Silver transformation completed in %.2fs", perf_counter() - started)
 
     return report

@@ -1,3 +1,4 @@
+import { useTablePreferences, TableControls, TableBody, TablePager } from '../components/common/AdaptiveTable'
 import { useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import EditSaleForm from '../components/sales/EditSaleForm'
@@ -14,8 +15,6 @@ import {
   IndianRupee,
   Wallet,
   TrendingUp,
-  ChevronLeft,
-  ChevronRight,
   LoaderCircle,
   AlertCircle,
 } from 'lucide-react'
@@ -23,6 +22,8 @@ import {
 import {
   ResponsiveContainer,
   BarChart,
+  LineChart,
+  Line,
   Bar,
   XAxis,
   YAxis,
@@ -41,7 +42,8 @@ import {
   percent,
 } from '../utils/format'
 
-const PAGE_SIZE = 20
+const salesHeadings = ['Order', 'Date & Time', 'Channel', 'Recorded Net Sales', 'Recorded Food Cost', 'Recorded Profit', 'Recorded Margin', 'Status', 'Action']
+const requiredColumns = ['Order', 'Action']
 
 const inputClass =
   'w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm outline-none focus:border-teal-500'
@@ -110,9 +112,12 @@ export default function Sales() {
   const [endDate, setEndDate] = useState('')
 
   const [page, setPage] = useState(1)
+  const tablePrefs = useTablePreferences('sales-transactions', 10)
+  const pageSize = tablePrefs.size
   const [refresh, setRefresh] = useState(0)
 
   const [result, setResult] = useState(null)
+  const [summaryResult, setSummaryResult] = useState(null)
   const [lookups, setLookups] = useState(null)
 
   const [notice, setNotice] = useState('')
@@ -133,12 +138,43 @@ export default function Sales() {
 
   const requestKey = JSON.stringify([
     page,
+    pageSize,
     channel,
     startDate,
     endDate,
     statusFilter,
     refresh,
   ])
+
+  // Analytics request is independent of transaction pagination.
+  const summaryKey = JSON.stringify([channel, startDate, endDate, statusFilter, refresh])
+  useEffect(() => {
+    if (invalidRange) return
+    const controller = new AbortController()
+    const params = { status: statusFilter }
+    if (channel) params.channel = channel
+    if (startDate) params.start_date = startDate
+    if (endDate) params.end_date = endDate
+    salesApi.getSummary(params, controller.signal)
+      .then(response => {
+        if (controller.signal.aborted) return
+        const data = response.data
+        if (!data || !Array.isArray(data.channels) || !Array.isArray(data.trends)) {
+          throw new Error('Invalid sales summary response')
+        }
+        setSummaryResult({ key: summaryKey, data, error: '' })
+      })
+      .catch(error => {
+        if (!controller.signal.aborted) {
+          setSummaryResult(old => ({ ...old, key: summaryKey, error: errorMessage(error) }))
+        }
+      })
+    return () => controller.abort()
+  }, [channel, startDate, endDate, statusFilter, refresh, summaryKey, invalidRange])
+
+  const summary = summaryResult?.data
+  const summaryPending = !invalidRange && summaryResult?.key !== summaryKey
+  const summaryError = summaryResult?.key === summaryKey ? summaryResult?.error : ''
 
   // Load menu items and sales channels
 
@@ -189,7 +225,7 @@ export default function Sales() {
 
     const params = {
       page,
-      limit: PAGE_SIZE,
+      limit: pageSize,
       status: statusFilter,
     }
 
@@ -237,6 +273,7 @@ export default function Sales() {
 
   }, [
     page,
+    pageSize,
     channel,
     startDate,
     endDate,
@@ -303,7 +340,6 @@ export default function Sales() {
   const channels = lookups?.channels ?? []
 
   const totalOrders = pagination?.total_orders ?? 0
-  const totalPages = pagination?.total_pages ?? 0
 
   // Search only the currently loaded page
 
@@ -325,56 +361,6 @@ export default function Sales() {
 
   )
 
-  // Financial metrics for completed transactions on the loaded page
-  const completedOrders = orders.filter(
-    (order) => order.status === 'COMPLETED'
-  )
-
-  const pageSales = completedOrders.reduce(
-    (sum, order) => sum + Number(order.net_sales),
-    0
-  )
-
-  const pageFoodCost = completedOrders.reduce(
-    (sum, order) => sum + Number(order.food_cost),
-    0
-  )
-
-  const pageProfit = completedOrders.reduce(
-    (sum, order) =>
-      sum + Number(order.contribution_profit),
-    0
-  )
-
-  // Aggregate current-page transactions by channel
-
-  const grouped = {}
-
-  for (const order of completedOrders) {
-
-    const code = order.channel_code
-
-    if (!grouped[code]) {
-
-      grouped[code] = {
-        code,
-        channel: order.channel,
-        sales: 0,
-        profit: 0,
-        orders: 0,
-      }
-
-    }
-
-    grouped[code].sales += Number(order.net_sales)
-
-    grouped[code].profit += Number(
-      order.contribution_profit
-    )
-
-    grouped[code].orders += 1
-
-  }
   const [managementMode, setManagementMode] =
   useState('view')
 
@@ -396,7 +382,12 @@ export default function Sales() {
 
 }
 
-  const chartData = Object.values(grouped)
+  const chartData = (summary?.channels ?? []).map(row => ({
+    ...row, sales: Number(row.sales), profit: Number(row.profit),
+  }))
+  const trendData = (summary?.trends ?? []).map(row => ({
+    ...row, sales: Number(row.sales), profit: Number(row.profit),
+  }))
 
   const openNewSale = () => {
     setNotice('')
@@ -480,7 +471,7 @@ export default function Sales() {
 
         <div className="flex gap-3">
 
-          <button
+          <button type="button"
             onClick={() => setRefresh((v) => v + 1)}
             className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-4 py-2.5 text-sm font-medium"
           >
@@ -488,7 +479,7 @@ export default function Sales() {
             Refresh
           </button>
 
-          <button
+          <button type="button"
             onClick={openNewSale}
             className="flex items-center gap-2 rounded-lg bg-teal-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-teal-700"
           >
@@ -603,7 +594,7 @@ export default function Sales() {
 
           <div className="flex items-end">
 
-            <button
+            <button type="button"
               onClick={clearFilters}
               className="w-full rounded-lg border border-slate-200 px-4 py-2.5 text-sm hover:bg-slate-50"
             >
@@ -629,69 +620,52 @@ export default function Sales() {
 
       </section>
 
-      {/* Loading and error states */}
-
-      {loading && (
-
-        <div className="flex items-center justify-center gap-3 rounded-xl bg-white p-12 text-slate-500">
-
-          <LoaderCircle className="animate-spin" />
-
-          Loading sales transactions...
-
-        </div>
-
-      )}
-
-      {!loading && !invalidRange && result?.error && (
-
-        <div className="flex items-center gap-3 rounded-lg bg-red-50 p-4 text-red-700">
-
-          <AlertCircle size={20} />
-
-          {result.error}
-
-        </div>
-
-      )}
-
-      {ready && (
-
+      {/* Live analytics: retain last successful results during refresh. */}
+      {summaryPending && <p role="status" className="flex items-center gap-2 text-sm text-teal-700"><LoaderCircle size={16} className="animate-spin" />{summary ? 'Updating analytics — showing previous selection.' : 'Loading sales analytics...'}</p>}
+      {summaryError && <p role="alert" className="rounded-lg bg-red-50 p-4 text-sm text-red-700">{summaryError}{summary ? ' — showing previous successful results.' : ''}</p>}
+      {invalidRange && summary && <p className="text-sm text-amber-700">Invalid dates — showing previous successful results.</p>}
+      {summary && (
         <>
-
           {/* KPI metrics */}
 
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
 
             <SalesMetric
               title="Matching Orders"
-              value={number(totalOrders)}
+              value={number(summary.matching_orders)}
               icon={ShoppingCart}
               description="All orders matching filters"
             />
 
             <SalesMetric
               title="Net Sales"
-              value={money(pageSales)}
+              value={money(summary.sales)}
               icon={IndianRupee}
-              description="Completed orders on current page"
+              description="All matching completed orders"
             />
 
             <SalesMetric
               title="Food Cost"
-              value={money(pageFoodCost)}
+              value={money(summary.food_cost)}
               icon={Wallet}
-              description="Completed orders on current page"
+              description="All matching completed orders"
             />
 
             <SalesMetric
               title="Contribution Profit"
-              value={money(pageProfit)}
+              value={money(summary.profit)}
               icon={TrendingUp}
-              description="Completed orders on current page"
+              description="All matching completed orders"
             />
 
+            <SalesMetric title="Average Order Value" value={summary.average_order_value == null ? '—' : money(summary.average_order_value)} icon={IndianRupee} description="Per matching completed order" />
+            <SalesMetric title="Contribution Margin" value={summary.contribution_margin == null ? '—' : percent(summary.contribution_margin)} icon={TrendingUp} description="Before fixed expenses" />
           </div>
+          <section className="min-w-0 rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+            <h2 className="font-semibold">Daily sales and contribution</h2>
+            <p className="mt-1 text-sm text-slate-500">Recorded completed orders · IST</p>
+            {trendData.length ? <div className="mt-5 h-72"><ResponsiveContainer width="100%" height="100%"><LineChart data={trendData}><CartesianGrid strokeDasharray="3 3" vertical={false} /><XAxis dataKey="day" tick={{fontSize: 11}} minTickGap={25} /><YAxis width={85} tickFormatter={value => `₹${number(value)}`} /><Tooltip formatter={money} /><Legend /><Line type="monotone" dataKey="sales" name="Net sales" stroke="#0d9488" dot={false} isAnimationActive={false} /><Line type="monotone" dataKey="profit" name="Contribution" stroke="#6366f1" dot={false} isAnimationActive={false} /></LineChart></ResponsiveContainer></div> : <p className="py-10 text-center text-sm text-slate-500">No completed orders for this selection.</p>}
+          </section>
 
           {/* Channel analytics */}
 
@@ -702,7 +676,7 @@ export default function Sales() {
             </h2>
 
             <p className="mt-1 text-sm text-slate-500">
-              Compare net sales and contribution profit across completed orders on the current page.
+              Compare net sales and contribution profit across all matching completed orders.
             </p>
 
             {chartData.length > 0 ? (
@@ -747,6 +721,9 @@ export default function Sales() {
 
                       <Bar
                         dataKey="sales"
+                        isAnimationActive={false}
+                        cursor="pointer"
+                        onClick={entry => { const code = entry?.payload?.code ?? entry?.code; if (code) changeChannel(channel === code ? '' : code) }}
                         name="Net Sales"
                         fill="#0d9488"
                         radius={[5, 5, 0, 0]}
@@ -754,6 +731,9 @@ export default function Sales() {
 
                       <Bar
                         dataKey="profit"
+                        isAnimationActive={false}
+                        cursor="pointer"
+                        onClick={entry => { const code = entry?.payload?.code ?? entry?.code; if (code) changeChannel(channel === code ? '' : code) }}
                         name="Contribution Profit"
                         fill="#6366f1"
                         radius={[5, 5, 0, 0]}
@@ -769,14 +749,14 @@ export default function Sales() {
 
                   {chartData.map((item) => (
 
-                    <button
+                    <button type="button"
                       key={item.code}
                       onClick={() =>
-                        changeChannel(item.code)
+                        changeChannel(channel === item.code ? '' : item.code)
                       }
                       className="rounded-lg border border-teal-200 bg-teal-50 px-3 py-2 text-xs font-medium text-teal-700 hover:bg-teal-100"
                     >
-                      Analyze {item.channel}
+                      {channel === item.code ? 'Clear filter' : `Analyze ${item.channel}`}
                     </button>
 
                   ))}
@@ -788,13 +768,44 @@ export default function Sales() {
             ) : (
 
               <div className="py-16 text-center text-sm text-slate-500">
-                No completed orders available for the current page.
+                No completed orders match these filters.
               </div>
 
             )}
 
           </section>
 
+        </>
+      )}
+
+      {/* Loading and error states */}
+
+      {loading && (
+
+        <div className="flex items-center justify-center gap-3 rounded-xl bg-white p-12 text-slate-500">
+
+          <LoaderCircle className="animate-spin" />
+
+          Loading sales transactions...
+
+        </div>
+
+      )}
+
+      {!loading && !invalidRange && result?.error && (
+
+        <div className="flex items-center gap-3 rounded-lg bg-red-50 p-4 text-red-700">
+
+          <AlertCircle size={20} />
+
+          {result.error}
+
+        </div>
+
+      )}
+
+      {!invalidRange && (
+        <>
           {/* Transactions table */}
 
           <section className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
@@ -835,41 +846,9 @@ export default function Sales() {
 
             </div>
 
-            <div className="overflow-x-auto">
-
-              <table className="w-full whitespace-nowrap text-left text-sm">
-
-                <thead className="bg-slate-50 text-xs uppercase text-slate-500">
-
-                  <tr>
-
-                    {[
-                      'Order',
-                      'Date & Time',
-                      'Channel',
-                      'Recorded Net Sales',
-                      'Recorded Food Cost',
-                      'Recorded Profit',
-                      'Recorded Margin',
-                      'Status',
-                      'Action',
-                    ].map((heading) => (
-
-                      <th
-                        key={heading}
-                        className="px-4 py-3 font-semibold"
-                      >
-                        {heading}
-                      </th>
-
-                    ))}
-
-                  </tr>
-
-                </thead>
-
-                <tbody className="divide-y divide-slate-100">
-
+            <div className="p-3"><TableControls prefs={tablePrefs} headings={salesHeadings} required={requiredColumns} onSizeChange={() => { setPage(1); setSearch('') }} /></div>
+            {tablePrefs.open && ready && <>
+              <TableBody headings={salesHeadings} prefs={tablePrefs} required={requiredColumns}>
                   {visibleOrders.map((order) => (
 
                     <tr
@@ -879,7 +858,7 @@ export default function Sales() {
 
                       <td className="px-4 py-4">
 
-                        <button
+                        <button type="button"
                           onClick={() =>
                             openDetail(order.id)
                           }
@@ -940,7 +919,7 @@ export default function Sales() {
 
                       <td className="px-4 py-4">
 
-                        <button
+                        <button type="button"
                           onClick={() =>
                             openDetail(order.id)
                           }
@@ -956,74 +935,9 @@ export default function Sales() {
 
                   ))}
 
-                  {visibleOrders.length === 0 && (
-
-                    <tr>
-                      <td
-                        colSpan={9}
-                        className="p-12 text-center text-slate-500"
-                      >
-                        No matching transactions found.
-                      </td>
-                    </tr>
-
-                  )}
-
-                </tbody>
-
-              </table>
-
-            </div>
-
-            {/* Pagination */}
-
-            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 p-4">
-
-              <p className="text-sm text-slate-500">
-
-                {totalOrders === 0
-                  ? '0 transactions'
-                  : `${(page - 1) * PAGE_SIZE + 1}–${Math.min(
-                      page * PAGE_SIZE,
-                      totalOrders
-                    )} of ${number(totalOrders)}`}
-
-              </p>
-
-              <div className="flex items-center gap-3">
-
-                <button
-                  disabled={page <= 1}
-                  onClick={() => {
-                    setSearch('')
-                    setPage((value) => value - 1)
-                  }}
-                  className="rounded-lg border p-2 disabled:opacity-40"
-                  aria-label="Previous page"
-                >
-                  <ChevronLeft size={18} />
-                </button>
-
-                <span className="text-sm">
-                  Page {totalPages ? page : 0} of {totalPages}
-                </span>
-
-                <button
-                  disabled={page >= totalPages}
-                  onClick={() => {
-                    setSearch('')
-                    setPage((value) => value + 1)
-                  }}
-                  className="rounded-lg border p-2 disabled:opacity-40"
-                  aria-label="Next page"
-                >
-                  <ChevronRight size={18} />
-                </button>
-
-              </div>
-
-            </div>
-
+              </TableBody>
+              <TablePager page={page} total={totalOrders} size={pageSize} onPage={value => { setSearch(''); setPage(value) }} />
+            </>}
           </section>
 
         </>
@@ -1122,8 +1036,7 @@ export default function Sales() {
 
   <div className="mb-6 flex flex-wrap gap-2">
 
-    <button
-      type="button"
+    <button type="button"
       disabled={busy}
       onClick={() =>
         setManagementMode('view')
@@ -1137,8 +1050,7 @@ export default function Sales() {
       Details
     </button>
 
-    <button
-      type="button"
+    <button type="button"
       disabled={busy}
       onClick={() => setManagementMode('history')}
       className={`rounded-lg border px-3 py-2 text-sm font-medium ${
@@ -1154,8 +1066,7 @@ export default function Sales() {
 
       <>
 
-        <button
-          type="button"
+        <button type="button"
           disabled={busy}
           onClick={() =>
             setManagementMode('edit')
@@ -1169,8 +1080,7 @@ export default function Sales() {
           Edit Details
         </button>
 
-        <button
-          type="button"
+        <button type="button"
           disabled={busy}
           onClick={() =>
             setManagementMode('cancel')
